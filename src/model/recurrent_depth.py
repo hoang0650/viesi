@@ -50,6 +50,8 @@ class _LatentRefinementCell(nn.Module):
 
 
 class RecurrentHiddenSpaceDepthLoop(nn.Module):
+    """Recurrent latent refinement loop without host-device sync stalls."""
+
     def __init__(self, config: RecurrentDepthConfig) -> None:
         super().__init__()
         self.config = config
@@ -114,14 +116,13 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
         verifier_steps = 0
 
         for step_idx in range(max_loops):
-            if bool(exited.all()):
-                break
             prev_state = current
             cell = self.cells[0] if self.config.shared_weights else self.cells[min(step_idx, len(self.cells) - 1)]
             candidate = cell(prev_state)
-            update_mask = (~exited).unsqueeze(-1)
-            next_state = torch.where(update_mask, candidate, prev_state)
-            loops_executed = loops_executed + (~exited).float()
+            active_f = (~exited).float()
+            update_mask = active_f.unsqueeze(-1)
+            next_state = torch.where(update_mask > 0.0, candidate, prev_state)
+            loops_executed = loops_executed + active_f
 
             rel_delta = torch.linalg.norm(next_state - prev_state, dim=-1) / (
                 torch.linalg.norm(prev_state, dim=-1) + 1e-6

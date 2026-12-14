@@ -1,96 +1,199 @@
 from __future__ import annotations
 
-import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-
-def _ste_round_clip(x: torch.Tensor, min_val: float, max_val: float) -> torch.Tensor:
-    """Straight-Through Estimator (STE) for round + clip."""
-    rounded = torch.clamp(torch.round(x), min=min_val, max=max_val)
-    return x + (rounded - x).detach()
-
-
-def quantize_weights_ternary(weight: torch.Tensor, eps: float = 1e-5) -> tuple[torch.Tensor, torch.Tensor]:
-    """Quantize weight matrix into ternary values {-1, 0, +1} with mean-abs scale."""
-    scale = weight.detach().abs().mean().clamp_min(eps)
-    scaled_w = weight / scale
-    q_w = _ste_round_clip(scaled_w, -1.0, 1.0)
-    return q_w, scale
+try:
+    import triton
+    import triton.language as tl
+    HAS_TRITON = True
+except ImportError:
+    triton = None
+    tl = None
+    HAS_TRITON = False
 
 
-def quantize_weights_int_n(weight: torch.Tensor, num_bits: int, eps: float = 1e-5) -> tuple[torch.Tensor, torch.Tensor]:
-    """Symmetric per-tensor weight quantization for num_bits >= 2."""
-    q_max = float((1 << (num_bits - 1)) - 1)
-    scale = (weight.detach().abs().max() / q_max).clamp_min(eps)
-    q_w = _ste_round_clip(weight / scale, -q_max, q_max)
-    return q_w, scale
+def pack_ternary_weights(w_ternary: torch.Tensor) -> torch.Tensor:
+    """Pack ternary {-1, 0, 1} matrix (out_f, in_f) into uint8 (out_f, in_f // 4)."""
+    out_f, in_f = w_ternary.shape
+    pad = (4 - (in_f % 4)) % 4
+    if pad > 0:
+        w_ternary = F.pad(w_ternary, (0, pad), value=0.0)
+        in_f = w_ternary.shape[1]
+    w_shifted = (w_ternary.to(torch.int8) + 1).to(torch.uint8)
+    w_reshaped = w_shifted.view(out_f, in_f // 4, 4)
+    packed = (
+        w_reshaped[..., 0]
+        | (w_reshaped[..., 1] << 2)
+        | (w_reshaped[..., 2] << 4)
+        | (w_reshaped[..., 3] << 6)
+    )
+    return packed.contiguous()
 
 
-def quantize_activations_int_n(x: torch.Tensor, num_bits: int = 8, eps: float = 1e-5) -> tuple[torch.Tensor, torch.Tensor]:
-    """Per-token absmax quantization for activations using STE."""
-    q_max = float((1 << (num_bits - 1)) - 1)
-    max_abs = x.detach().abs().amax(dim=-1, keepdim=True).clamp_min(eps)
-    scale = max_abs / q_max
-    q_x = _ste_round_clip(x / scale, -q_max, q_max)
-    return q_x, scale
+def unpack_ternary_weights(w_packed: torch.Tensor, orig_in_features: int, dtype: torch.dtype) -> torch.Tensor:
+    """Unpack uint8 (out_f, padded_in // 4) back to (out_f, orig_in_features) in target dtype."""
+    b0 = (w_packed & 0x03).to(dtype) - 1.0
+    b1 = ((w_packed >> 2) & 0x03).to(dtype) - 1.0
+    b2 = ((w_packed >> 4) & 0x03).to(dtype) - 1.0
+    b3 = ((w_packed >> 6) & 0x03).to(dtype) - 1.0
+    unpacked = torch.stack([b0, b1, b2, b3], dim=-1).flatten(start_dim=1)
+    return unpacked[:, :orig_in_features].contiguous()
+
+
+if HAS_TRITON:
+    @triton.jit
+    def _bitlinear_unpack_gemm_kernel(
+        x_ptr,
+        w_packed_ptr,
+        scale_ptr,
+        out_ptr,
+        M,
+        N,
+        K_PACKED,
+        ORIG_K,
+        stride_xm,
+        stride_xk,
+        stride_wn,
+        stride_wk,
+        stride_om,
+        stride_on,
+        BLOCK_M: tl.constexpr,
+        BLOCK_N: tl.constexpr,
+        BLOCK_KP: tl.constexpr,
+    ):
+        pid_m = tl.program_id(0)
+        pid_n = tl.program_id(1)
+
+        offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+
+        for kp_start in range(0, K_PACKED, BLOCK_KP):
+            offs_kp = kp_start + tl.arange(0, BLOCK_KP)
+            mask_kp = offs_kp < K_PACKED
+
+            # (BLOCK_N, BLOCK_KP) -> transpose to (BLOCK_KP, BLOCK_N)
+            w_bytes = tl.load(
+                w_packed_ptr + offs_n[None, :] * stride_wn + offs_kp[:, None] * stride_wk,
+                mask=(offs_n[None, :] < N) & mask_kp[:, None],
+                other=1,
+            )
+            w0 = ((w_bytes & 0x03).to(tl.float32) - 1.0)
+            w1 = (((w_bytes >> 2) & 0x03).to(tl.float32) - 1.0)
+            w2 = (((w_bytes >> 4) & 0x03).to(tl.float32) - 1.0)
+            w3 = (((w_bytes >> 6) & 0x03).to(tl.float32) - 1.0)
+
+            base_k = offs_kp * 4
+            for sub_idx, w_sub in enumerate((w0, w1, w2, w3)):
+                k_idx = base_k + sub_idx
+                k_mask = (k_idx < ORIG_K) & mask_kp
+                x_tile = tl.load(
+                    x_ptr + offs_m[:, None] * stride_xm + k_idx[None, :] * stride_xk,
+                    mask=(offs_m[:, None] < M) & k_mask[None, :],
+                    other=0.0,
+                ).to(tl.float32)
+                acc += tl.dot(x_tile, w_sub)
+
+        scale_val = tl.load(scale_ptr)
+        out_tile = (acc * scale_val).to(out_ptr.dtype.element_ty)
+        tl.store(
+            out_ptr + offs_m[:, None] * stride_om + offs_n[None, :] * stride_on,
+            out_tile,
+            mask=(offs_m[:, None] < M) & (offs_n[None, :] < N),
+        )
 
 
 class BitLinear(nn.Module):
-    """Configurable BitLinear layer supporting 1.58-bit ternary, 4-bit, 8-bit, or unquantized mode."""
+    """High-efficiency BitLinear with 1.58-bit ternary quantization, 2-bit packing, and Triton CUDA path."""
 
     def __init__(
         self,
         in_features: int,
         out_features: int,
         bias: bool = False,
-        weight_bits: float = 1.58,
-        act_bits: int = 8,
-        eps: float = 1e-5,
+        bit_mode: str = "1.58bit",
+        use_packed_inference: bool = True,
     ) -> None:
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
-        self.weight_bits = weight_bits
-        self.act_bits = act_bits
-        self.eps = eps
+        self.bit_mode = bit_mode
+        self.use_packed_inference = use_packed_inference
+        self.weight = nn.Parameter(torch.empty((out_features, in_features)))
+        self.bias = nn.Parameter(torch.zeros(out_features)) if bias else None
+        nn.init.kaiming_uniform_(self.weight, a=5**0.5)
+        self.register_buffer("packed_weight", torch.empty(0, dtype=torch.uint8), persistent=False)
+        self.register_buffer("weight_scale", torch.ones(1, dtype=torch.float32), persistent=False)
+        self._packed_dirty = True
 
-        self.norm = nn.RMSNorm(in_features, eps=eps)
-        self.weight = nn.Parameter(torch.empty(out_features, in_features))
-        if bias:
-            self.bias = nn.Parameter(torch.zeros(out_features))
-        else:
-            self.register_parameter("bias", None)
+    def _quantize_ternary(self, w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        scale = w.abs().mean().clamp(min=1e-5)
+        w_q = (w / scale).round().clamp(-1.0, 1.0)
+        return w_q, scale
 
-        self.reset_parameters()
+    def refresh_packed_cache(self) -> None:
+        with torch.no_grad():
+            w_q, scale = self._quantize_ternary(self.weight)
+            self.packed_weight = pack_ternary_weights(w_q).to(self.weight.device)
+            self.weight_scale = scale.to(device=self.weight.device, dtype=torch.float32).reshape(1)
+            self._packed_dirty = False
 
-    def reset_parameters(self) -> None:
-        nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
-        if self.bias is not None:
-            nn.init.zeros_(self.bias)
+    def train(self, mode: bool = True) -> "BitLinear":
+        super().train(mode)
+        if not mode:
+            self._packed_dirty = True
+        return self
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        norm_x = self.norm(x)
-
-        if self.weight_bits >= 16.0:
-            w_eff = self.weight
-            x_eff = norm_x
-        else:
-            if self.act_bits > 0:
-                q_x, x_scale = quantize_activations_int_n(norm_x, num_bits=self.act_bits, eps=self.eps)
-                x_eff = q_x * x_scale
+        if self.bit_mode != "1.58bit" or self.training or not self.use_packed_inference:
+            if self.bit_mode == "1.58bit":
+                w_q, scale = self._quantize_ternary(self.weight)
+                w_eff = (w_q - self.weight.detach() + self.weight) * scale.to(self.weight.dtype)
             else:
-                x_eff = norm_x
+                w_eff = self.weight
+            out = F.linear(x, w_eff, self.bias)
+            return out
 
-            if abs(self.weight_bits - 1.58) < 0.2:
-                q_w, w_scale = quantize_weights_ternary(self.weight, eps=self.eps)
-                w_eff = q_w * w_scale
-            else:
-                q_w, w_scale = quantize_weights_int_n(self.weight, num_bits=int(round(self.weight_bits)), eps=self.eps)
-                w_eff = q_w * w_scale
+        if self._packed_dirty or self.packed_weight.numel() == 0:
+            self.refresh_packed_cache()
 
-        out = F.linear(x_eff, w_eff, bias=None)
-        if self.bias is not None:
-            out = out + self.bias
-        return out
+        orig_shape = x.shape
+        x_2d = x.reshape(-1, self.in_features).contiguous()
+        m_rows, k_cols = x_2d.shape
+        n_cols = self.out_features
+
+        if HAS_TRITON and x_2d.is_cuda and m_rows >= 1:
+            out_2d = torch.empty((m_rows, n_cols), device=x_2d.device, dtype=x_2d.dtype)
+            block_m = 16
+            block_n = 32
+            block_kp = 16
+            grid = (triton.cdiv(m_rows, block_m), triton.cdiv(n_cols, block_n))
+            _bitlinear_unpack_gemm_kernel[grid](
+                x_2d,
+                self.packed_weight,
+                self.weight_scale,
+                out_2d,
+                m_rows,
+                n_cols,
+                self.packed_weight.shape[1],
+                k_cols,
+                x_2d.stride(0),
+                x_2d.stride(1),
+                self.packed_weight.stride(0),
+                self.packed_weight.stride(1),
+                out_2d.stride(0),
+                out_2d.stride(1),
+                BLOCK_M=block_m,
+                BLOCK_N=block_n,
+                BLOCK_KP=block_kp,
+            )
+            if self.bias is not None:
+                out_2d = out_2d + self.bias.to(dtype=out_2d.dtype)
+            return out_2d.reshape(*orig_shape[:-1], n_cols)
+
+        w_unpacked = unpack_ternary_weights(self.packed_weight, self.in_features, x_2d.dtype)
+        w_eff = w_unpacked * self.weight_scale.to(x_2d.dtype)
+        out_2d = F.linear(x_2d, w_eff, self.bias)
+        return out_2d.reshape(*orig_shape[:-1], n_cols)
