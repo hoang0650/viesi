@@ -1,107 +1,471 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Optional
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import yaml
+from torch.utils.checkpoint import checkpoint
 
 from .hybrid_block import HybridBlock, HybridBlockConfig
+from .mod_moe import MoDAndMoEBlock, MoDAndMoEConfig
 from .recurrent_depth import RecurrentDepthConfig, RecurrentDepthOutput, RecurrentHiddenSpaceDepthLoop
 
 
 @dataclass
+class ViesiCache:
+    """Incremental state. SSM rows are ``[B, D]``; attention rows are latent KV."""
+
+    hybrid: List[Optional[torch.Tensor]]
+    mod_scores: List[Optional[torch.Tensor]]
+    anchor_scores: Optional[torch.Tensor] = None
+
+
+@dataclass
 class ViesiConfig:
-    vocab_size: int = 32768
-    hidden_size: int = 512
-    num_hidden_layers: int = 8
-    num_heads: int = 8
-    kv_latent_dim: int = 128
-    intermediate_size: int = 1536
-    num_experts: int = 4
-    top_k: int = 2
-    ssm_d_state: int = 64
-    bit_mode: str = "1.58bit"
-    max_loops: int = 2
-    early_exit_delta_threshold: float = 0.015
-    early_exit_consistency_threshold: float = 0.95
-    anchor_trigger_rate_target: float = 0.35
-    shared_weights: bool = True
-    use_verifier: bool = True
-    verifier_loss_weight: float = 0.05
+    vocab_size: int = 32000
+    hidden_dim: int = 768
+    num_layers: int = 16
+    attention_interval: int = 8
+    sliding_window: int = 512
+    latent_dim: int = 128
+    num_heads: int = 12
+    tie_embeddings: bool = True
+    use_bitlinear: bool = True
+    weight_bits: float = 1.58
+    act_bits: int = 8
+    bitlinear_eps: float = 1e-5
     dropout: float = 0.0
+    use_recurrent_depth: bool = True
+    verifier_loss_weight: float = 0.1
+    mod_moe: MoDAndMoEConfig = field(default_factory=lambda: MoDAndMoEConfig(hidden_dim=768))
+    recurrent_depth: RecurrentDepthConfig = field(default_factory=lambda: RecurrentDepthConfig(hidden_dim=768))
+    # Aliases accepted by the 0.3.1 tests and the owner's refactor.
+    hidden_size: Optional[int] = None
+    num_hidden_layers: Optional[int] = None
+    kv_latent_dim: Optional[int] = None
+    intermediate_size: Optional[int] = None
+    num_experts: Optional[int] = None
+    top_k: Optional[int] = None
+    max_loops: Optional[int] = None
+    bit_mode: Optional[str] = None
+    ssm_d_state: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.hidden_size is not None:
+            self.hidden_dim = int(self.hidden_size)
+        if self.num_hidden_layers is not None:
+            self.num_layers = int(self.num_hidden_layers)
+        if self.kv_latent_dim is not None:
+            self.latent_dim = int(self.kv_latent_dim)
+        if self.bit_mode is not None:
+            mode = self.bit_mode.strip().lower()
+            if mode in {"1.58bit", "1.58", "ternary"}:
+                self.weight_bits = 1.58
+                self.use_bitlinear = True
+            elif mode in {"fp", "fp16", "fp32", "none", "16bit", "bf16"}:
+                self.weight_bits = 16.0
+                self.use_bitlinear = False
+            else:
+                self.weight_bits = float(mode.replace("bit", ""))
+                self.use_bitlinear = self.weight_bits < 16.0
+        if self.num_experts is not None:
+            self.mod_moe.num_experts = int(self.num_experts)
+        if self.top_k is not None:
+            self.mod_moe.top_k = int(self.top_k)
+        if self.intermediate_size is not None and self.hidden_dim > 0:
+            self.mod_moe.expert_ffn_mult = float(self.intermediate_size) / float(self.hidden_dim)
+        if self.max_loops is not None:
+            self.recurrent_depth.max_loops = int(self.max_loops)
+            if int(self.max_loops) <= 0:
+                self.use_recurrent_depth = False
+        self.mod_moe.hidden_dim = self.hidden_dim
+        self.mod_moe.use_bitlinear = self.use_bitlinear
+        self.mod_moe.weight_bits = self.weight_bits
+        self.mod_moe.act_bits = self.act_bits
+        self.mod_moe.eps = self.bitlinear_eps
+        self.mod_moe.dropout = self.dropout
+        self.recurrent_depth.hidden_dim = self.hidden_dim
+        self.recurrent_depth.dropout = self.dropout
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ViesiConfig":
+        m = dict(data.get("model", {}))
+        mm = dict(data.get("mod_moe", {}))
+        rd = dict(data.get("recurrent_depth", {}))
+        hidden_dim = int(m.get("hidden_dim", m.get("hidden_size", 768)))
+        dropout = float(m.get("dropout", 0.0))
+        use_bitlinear = bool(m.get("use_bitlinear", True))
+        weight_bits = float(m.get("weight_bits", 1.58))
+        act_bits = int(m.get("act_bits", 8))
+        eps = float(m.get("bitlinear_eps", 1e-5))
+        mm.setdefault("hidden_dim", hidden_dim)
+        mm.setdefault("use_bitlinear", use_bitlinear)
+        mm.setdefault("weight_bits", weight_bits)
+        mm.setdefault("act_bits", act_bits)
+        mm.setdefault("eps", eps)
+        mm.setdefault("dropout", dropout)
+        rd_enabled = bool(rd.pop("enabled", True))
+        verifier_loss_weight = float(rd.pop("verifier_loss_weight", 0.1))
+        rd.pop("latent_carry_over", None)
+        rd.setdefault("hidden_dim", hidden_dim)
+        rd.setdefault("dropout", dropout)
+        known_mm = {k: v for k, v in mm.items() if k in MoDAndMoEConfig.__dataclass_fields__}
+        known_rd = {k: v for k, v in rd.items() if k in RecurrentDepthConfig.__dataclass_fields__}
+        return cls(
+            vocab_size=int(m.get("vocab_size", 32000)),
+            hidden_dim=hidden_dim,
+            num_layers=int(m.get("num_layers", m.get("num_hidden_layers", 16))),
+            attention_interval=int(m.get("attention_interval", 8)),
+            sliding_window=int(m.get("sliding_window", 512)),
+            latent_dim=int(m.get("latent_dim", m.get("kv_latent_dim", 128))),
+            num_heads=int(m.get("num_heads", 12)),
+            tie_embeddings=bool(m.get("tie_embeddings", True)),
+            use_bitlinear=use_bitlinear,
+            weight_bits=weight_bits,
+            act_bits=act_bits,
+            bitlinear_eps=eps,
+            dropout=dropout,
+            use_recurrent_depth=rd_enabled,
+            verifier_loss_weight=verifier_loss_weight,
+            mod_moe=MoDAndMoEConfig(**known_mm),
+            recurrent_depth=RecurrentDepthConfig(**known_rd),
+        )
+
+    @classmethod
+    def from_yaml(cls, yaml_path: Union[str, Path]) -> "ViesiConfig":
+        with Path(yaml_path).open("r", encoding="utf-8") as handle:
+            return cls.from_dict(yaml.safe_load(handle) or {})
 
 
 @dataclass
 class ViesiOutput:
     logits: torch.Tensor
-    loss: Optional[torch.Tensor]
-    depth_output: Optional[RecurrentDepthOutput]
+    loss: Optional[torch.Tensor] = None
+    aux_loss: Optional[torch.Tensor] = None
+    verifier_loss: Optional[torch.Tensor] = None
+    carry_state: Optional[torch.Tensor] = None
+    avg_loops: Optional[torch.Tensor] = None
+    early_exit_rate: Optional[torch.Tensor] = None
+    active_anchor_rate: Optional[torch.Tensor] = None
+    mod_skip_rate: Optional[torch.Tensor] = None
+    cache: Optional[ViesiCache] = None
+    depth_output: Optional[RecurrentDepthOutput] = None
 
 
 class ViesiModel(nn.Module):
-    """VIESI v0.3.1 modular hybrid model."""
+    """Hybrid SSM/MLA backbone, MoD+MoE, and recurrent latent depth.
+
+    Pass ``use_cache=True`` to get a `ViesiCache`. The next forward can then take
+    only the new tokens plus that cache; the last-position logits match a full
+    forward of the concatenated sequence.
+    """
 
     def __init__(self, config: ViesiConfig) -> None:
         super().__init__()
         self.config = config
-        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
-        block_cfg = HybridBlockConfig(
-            hidden_size=config.hidden_size,
+        self.gradient_checkpointing = False
+        d = config.hidden_dim
+        self.token_embedding = nn.Embedding(config.vocab_size, d)
+        self.drop = nn.Dropout(config.dropout)
+        hb_cfg = HybridBlockConfig(
+            hidden_dim=d,
+            sliding_window=config.sliding_window,
+            latent_dim=config.latent_dim,
             num_heads=config.num_heads,
-            kv_latent_dim=config.kv_latent_dim,
-            intermediate_size=config.intermediate_size,
-            num_experts=config.num_experts,
-            top_k=config.top_k,
-            ssm_d_state=config.ssm_d_state,
-            bit_mode=config.bit_mode,
+            use_bitlinear=config.use_bitlinear,
+            weight_bits=config.weight_bits,
+            act_bits=config.act_bits,
             dropout=config.dropout,
+            eps=config.bitlinear_eps,
         )
-        self.layers = nn.ModuleList([HybridBlock(block_cfg) for _ in range(config.num_hidden_layers)])
+        self.layers = nn.ModuleList(
+            [
+                nn.ModuleDict(
+                    {
+                        "hybrid": HybridBlock(
+                            hb_cfg,
+                            use_attention=(
+                                config.attention_interval > 0 and ((i + 1) % config.attention_interval == 0)
+                            ),
+                        ),
+                        "mod_moe": MoDAndMoEBlock(config.mod_moe),
+                    }
+                )
+                for i in range(config.num_layers)
+            ]
+        )
+        self.recurrent_depth = (
+            RecurrentHiddenSpaceDepthLoop(config.recurrent_depth) if config.use_recurrent_depth else None
+        )
+        self.final_norm = nn.RMSNorm(d)
+        self.lm_head = None if config.tie_embeddings else nn.Linear(d, config.vocab_size, bias=False)
 
-        if config.max_loops > 0:
-            depth_cfg = RecurrentDepthConfig(
-                hidden_dim=config.hidden_size,
-                max_loops=config.max_loops,
-                early_exit_delta_threshold=config.early_exit_delta_threshold,
-                early_exit_consistency_threshold=config.early_exit_consistency_threshold,
-                anchor_trigger_rate_target=config.anchor_trigger_rate_target,
-                shared_weights=config.shared_weights,
-                use_verifier=config.use_verifier,
-                dropout=config.dropout,
-            )
-            self.depth_loop: Optional[RecurrentHiddenSpaceDepthLoop] = RecurrentHiddenSpaceDepthLoop(depth_cfg)
-        else:
-            self.depth_loop = None
+    def gradient_checkpointing_enable(self) -> None:
+        self.gradient_checkpointing = True
 
-        self.norm = nn.RMSNorm(config.hidden_size) if hasattr(nn, "RMSNorm") else nn.LayerNorm(config.hidden_size)
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-        self.lm_head.weight = self.embed_tokens.weight
+    def gradient_checkpointing_disable(self) -> None:
+        self.gradient_checkpointing = False
 
     def forward(
         self,
         input_ids: torch.Tensor,
         labels: Optional[torch.Tensor] = None,
         carry_state: Optional[torch.Tensor] = None,
+        anchor_mask: Optional[torch.Tensor] = None,
+        cache: Optional[ViesiCache] = None,
+        use_cache: bool = False,
     ) -> ViesiOutput:
-        hidden = self.embed_tokens(input_ids)
-        for layer in self.layers:
-            hidden = layer(hidden)
+        if input_ids.ndim != 2:
+            raise ValueError(f"Expected input_ids [B, T], got {tuple(input_ids.shape)}")
+        use_cache = use_cache or cache is not None
+        h = self.drop(self.token_embedding(input_ids))
+        anchor_ref = h
+        total_aux = torch.zeros((), device=h.device, dtype=torch.float32)
+        skip_rates = []
+        new_hybrid: List[Optional[torch.Tensor]] = []
+        new_scores: List[Optional[torch.Tensor]] = []
+        ckpt = self.gradient_checkpointing and self.training and not use_cache
 
+        for i, layer in enumerate(self.layers):
+            past_h = None if cache is None else cache.hybrid[i]
+            past_s = None if cache is None else cache.mod_scores[i]
+            if ckpt:
+                h = checkpoint(layer["hybrid"], h, use_reentrant=False)
+                mm_out = layer["mod_moe"](h)
+            elif use_cache:
+                h, present_h = layer["hybrid"](h, cache=past_h, use_cache=True)
+                mm_out = layer["mod_moe"](h, score_cache=past_s, use_cache=True)
+                new_hybrid.append(present_h)
+                new_scores.append(mm_out.mod_scores)
+            else:
+                h = layer["hybrid"](h)
+                mm_out = layer["mod_moe"](h)
+            h = mm_out.hidden_states
+            total_aux = total_aux + mm_out.aux_loss
+            skip_rates.append(mm_out.mod_skip_rate)
+
+        n_layers = max(1, len(self.layers))
+        avg_aux_loss = total_aux / n_layers
+        avg_skip_rate = torch.stack(skip_rates).mean() if skip_rates else torch.zeros((), device=h.device)
+
+        verifier_loss = torch.zeros((), device=h.device, dtype=torch.float32)
+        next_carry: Optional[torch.Tensor] = None
+        avg_loops = torch.zeros((), device=h.device, dtype=torch.float32)
+        early_exit_rate = torch.zeros((), device=h.device, dtype=torch.float32)
+        active_anchor_rate = torch.zeros((), device=h.device, dtype=torch.float32)
         depth_out: Optional[RecurrentDepthOutput] = None
-        if self.depth_loop is not None:
-            depth_out = self.depth_loop(hidden, carry_state=carry_state)
-            hidden = depth_out.hidden_states
+        anchor_scores = None
+        if self.recurrent_depth is not None:
+            past_anchor = None if cache is None else cache.anchor_scores
+            depth_out = self.recurrent_depth(
+                hidden_states=h,
+                carry_state=carry_state,
+                anchor_mask=anchor_mask,
+                h_anchor_ref=anchor_ref,
+                anchor_score_cache=past_anchor,
+                use_cache=use_cache,
+            )
+            h = depth_out.hidden_states
+            next_carry = depth_out.carry_state
+            avg_loops = depth_out.avg_loops
+            early_exit_rate = depth_out.early_exit_rate
+            active_anchor_rate = depth_out.active_anchor_rate
+            verifier_loss = depth_out.verifier_loss
+            anchor_scores = depth_out.anchor_scores
 
-        hidden = self.norm(hidden)
-        logits = self.lm_head(hidden)
+        h_norm = self.final_norm(h)
+        if self.lm_head is not None:
+            logits = self.lm_head(h_norm)
+        else:
+            logits = F.linear(h_norm, self.token_embedding.weight)
 
         loss: Optional[torch.Tensor] = None
         if labels is not None:
-            ce_loss = F.cross_entropy(logits.reshape(-1, self.config.vocab_size), labels.reshape(-1))
-            loss = ce_loss
-            if depth_out is not None and self.config.use_verifier:
-                loss = loss + self.config.verifier_loss_weight * depth_out.verifier_loss
+            ce_loss = F.cross_entropy(
+                logits.reshape(-1, logits.size(-1)),
+                labels.reshape(-1),
+                ignore_index=-100,
+            )
+            loss = (
+                ce_loss
+                + avg_aux_loss.to(dtype=ce_loss.dtype)
+                + self.config.verifier_loss_weight * verifier_loss.to(dtype=ce_loss.dtype)
+            )
 
-        return ViesiOutput(logits=logits, loss=loss, depth_output=depth_out)
+        out_cache = None
+        if use_cache:
+            out_cache = ViesiCache(hybrid=new_hybrid, mod_scores=new_scores, anchor_scores=anchor_scores)
+        return ViesiOutput(
+            logits=logits,
+            loss=loss,
+            aux_loss=avg_aux_loss,
+            verifier_loss=verifier_loss,
+            carry_state=next_carry,
+            avg_loops=avg_loops,
+            early_exit_rate=early_exit_rate,
+            active_anchor_rate=active_anchor_rate,
+            mod_skip_rate=avg_skip_rate,
+            cache=out_cache,
+            depth_output=depth_out,
+        )
+
+
+class ViesiClient:
+    """High-level ``import viesi`` client. ``generate`` decodes with the state cache."""
+
+    def __init__(self, model: ViesiModel, device: Optional[torch.device] = None) -> None:
+        self.device = device or next(model.parameters()).device
+        self.model = model.to(self.device).eval()
+
+    @classmethod
+    def from_config(cls, config: Union[ViesiConfig, Dict[str, Any]], device: Optional[str] = None) -> "ViesiClient":
+        cfg = config if isinstance(config, ViesiConfig) else ViesiConfig.from_dict(config)
+        target = torch.device(device) if device else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return cls(ViesiModel(cfg), device=target)
+
+    @classmethod
+    def from_preset(
+        cls,
+        preset: str = "balanced",
+        configs_dir: Union[str, Path] = "configs",
+        device: Optional[str] = None,
+    ) -> "ViesiClient":
+        path = Path(configs_dir) / f"{preset}.yaml"
+        if not path.exists():
+            raise FileNotFoundError(f"Preset config not found: {path}")
+        return cls.from_config(ViesiConfig.from_yaml(path), device=device)
+
+    @classmethod
+    def load_checkpoint(cls, checkpoint_dir: Union[str, Path], device: Optional[str] = None) -> "ViesiClient":
+        ckpt_dir = Path(checkpoint_dir)
+        cfg_file = ckpt_dir / "viesi_config.json"
+        weights_file = ckpt_dir / "viesi_weights.pt"
+        if not cfg_file.exists() or not weights_file.exists():
+            raise FileNotFoundError(f"Missing viesi_config.json or viesi_weights.pt in {ckpt_dir}")
+        cfg = ViesiConfig.from_dict(json.loads(cfg_file.read_text(encoding="utf-8")))
+        model = ViesiModel(cfg)
+        model.load_state_dict(torch.load(weights_file, map_location="cpu"))
+        target = torch.device(device) if device else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return cls(model, device=target)
+
+    def save_checkpoint(self, checkpoint_dir: Union[str, Path]) -> Path:
+        out_dir = Path(checkpoint_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cfg = self.model.config
+        payload = {
+            "model": {
+                "vocab_size": cfg.vocab_size,
+                "hidden_dim": cfg.hidden_dim,
+                "num_layers": cfg.num_layers,
+                "attention_interval": cfg.attention_interval,
+                "sliding_window": cfg.sliding_window,
+                "latent_dim": cfg.latent_dim,
+                "num_heads": cfg.num_heads,
+                "tie_embeddings": cfg.tie_embeddings,
+                "use_bitlinear": cfg.use_bitlinear,
+                "weight_bits": cfg.weight_bits,
+                "act_bits": cfg.act_bits,
+                "bitlinear_eps": cfg.bitlinear_eps,
+                "dropout": cfg.dropout,
+            },
+            "mod_moe": {
+                "num_experts": cfg.mod_moe.num_experts,
+                "top_k": cfg.mod_moe.top_k,
+                "expert_ffn_mult": cfg.mod_moe.expert_ffn_mult,
+                "mod_keep_ratio": cfg.mod_moe.mod_keep_ratio,
+                "router_aux_loss_weight": cfg.mod_moe.router_aux_loss_weight,
+                "mod_aux_loss_weight": cfg.mod_moe.mod_aux_loss_weight,
+            },
+            "recurrent_depth": {
+                "enabled": cfg.use_recurrent_depth,
+                "verifier_loss_weight": cfg.verifier_loss_weight,
+                "max_loops": cfg.recurrent_depth.max_loops,
+                "early_exit_delta_threshold": cfg.recurrent_depth.early_exit_delta_threshold,
+                "early_exit_consistency_threshold": cfg.recurrent_depth.early_exit_consistency_threshold,
+                "anchor_trigger_rate_target": cfg.recurrent_depth.anchor_trigger_rate_target,
+                "shared_weights": cfg.recurrent_depth.shared_weights,
+                "use_verifier": cfg.recurrent_depth.use_verifier,
+                "compile_step": cfg.recurrent_depth.compile_step,
+            },
+        }
+        (out_dir / "viesi_config.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        torch.save(self.model.state_dict(), out_dir / "viesi_weights.pt")
+        return out_dir
+
+    def fit_step(
+        self,
+        input_ids: torch.Tensor,
+        labels: torch.Tensor,
+        optimizer: torch.optim.Optimizer,
+    ) -> Dict[str, float]:
+        self.model.train()
+        optimizer.zero_grad(set_to_none=True)
+        out = self.model(input_ids=input_ids.to(self.device), labels=labels.to(self.device))
+        assert out.loss is not None
+        out.loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
+        optimizer.step()
+        self.model.eval()
+        return {
+            "loss": float(out.loss.detach().cpu()),
+            "aux_loss": float(out.aux_loss.detach().cpu()) if out.aux_loss is not None else 0.0,
+            "verifier_loss": float(out.verifier_loss.detach().cpu()) if out.verifier_loss is not None else 0.0,
+        }
+
+    def generate(
+        self,
+        input_ids: torch.Tensor,
+        max_new_tokens: int = 16,
+        carry_state: Optional[torch.Tensor] = None,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        """Greedy decode. With ``use_cache`` each new token is O(1) in the prefix length."""
+        self.model.eval()
+        ids = input_ids.to(self.device)
+        prompt_carry = carry_state.to(self.device) if carry_state is not None else None
+        loops: List[torch.Tensor] = []
+        exits: List[torch.Tensor] = []
+        with torch.inference_mode():
+            out = self.model(input_ids=ids, carry_state=prompt_carry, use_cache=use_cache)
+            if out.avg_loops is not None:
+                loops.append(out.avg_loops.detach())
+            if out.early_exit_rate is not None:
+                exits.append(out.early_exit_rate.detach())
+            next_tok = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
+            pieces = [next_tok]
+            cache = out.cache
+            for _ in range(max(0, max_new_tokens - 1)):
+                if use_cache and cache is not None:
+                    out = self.model(input_ids=next_tok, cache=cache, use_cache=True)
+                    cache = out.cache
+                else:
+                    ids = torch.cat((ids, next_tok), dim=1)
+                    out = self.model(input_ids=ids, use_cache=False)
+                if out.avg_loops is not None:
+                    loops.append(out.avg_loops.detach())
+                if out.early_exit_rate is not None:
+                    exits.append(out.early_exit_rate.detach())
+                next_tok = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
+                pieces.append(next_tok)
+            if max_new_tokens <= 0:
+                generated = ids
+                last_carry = prompt_carry
+            else:
+                new_tokens = torch.cat(pieces[:max_new_tokens], dim=1)
+                generated = torch.cat((input_ids.to(self.device), new_tokens), dim=1)
+                last_carry = out.carry_state
+                if last_carry is not None and last_carry.ndim == 3 and last_carry.shape[1] != 1:
+                    last_carry = last_carry[:, -1:, :].contiguous()
+        mean_loops = float(torch.stack(loops).mean().cpu()) if loops else 0.0
+        mean_exit = float(torch.stack(exits).mean().cpu()) if exits else 0.0
+        return {
+            "token_ids": generated,
+            "carry_state": last_carry,
+            "mean_avg_loops": mean_loops,
+            "mean_early_exit_rate": mean_exit,
+        }

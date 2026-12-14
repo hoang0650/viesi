@@ -1,18 +1,18 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "viesi"
 version = "0.3.1"
-description = "VIESI high-throughput Python library for hybrid SSM/MLA, MoD/MoE, 2-bit packed BitLinear, recurrent latent depth, and PQC artifact signing"
+description = "VIESI hybrid SSM/MLA, MoD/MoE, BitLinear, and recurrent latent depth"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = {text = "MIT"}
 authors = [
-  { name = "hoang0650" }
+  {name = "Phan Hoang"}
 ]
-keywords = ["ai", "ssm", "mla", "moe", "mod", "bitlinear", "triton", "pqc"]
+keywords = ["viesi", "mamba", "ssm", "mla", "moe", "mod", "bitlinear", "quantization", "pytorch"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -22,16 +22,18 @@ classifiers = [
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
-  "Topic :: Scientific/Engineering :: Artificial Intelligence"
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
   "torch>=2.1",
   "pyyaml>=6.0",
-  "numpy>=1.24"
 ]
 
 [project.optional-dependencies]
-accel = ["triton>=2.2.0; platform_system != 'Windows' or platform_machine == 'AMD64'", "mamba-ssm>=2.2.0; platform_system == 'Linux'"]
+accel = [
+  "mamba-ssm>=2.2.0; platform_system == 'Linux'",
+  "flash-linear-attention>=0.2.0",
+]
 hf = ["transformers>=4.40", "safetensors>=0.4"]
 dev = ["pytest>=7.0", "build>=1.0", "twine>=5.0"]
 
@@ -40,6 +42,6 @@ Homepage = "https://github.com/hoang0650/viesi"
 Repository = "https://github.com/hoang0650/viesi"
 Issues = "https://github.com/hoang0650/viesi/issues"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["src*", "viesi*"]
+[tool.setuptools]
+package-dir = { "viesi" = "src" }
+packages = ["viesi", "viesi.model", "viesi.security", "viesi.export"]
