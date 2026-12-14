@@ -1,6 +1,6 @@
-# Hướng dẫn dự án VIESI (v3)
+# VIESI Project Guidelines (v3)
 
-![The VISIT v3 architecture](assets/images/System_Architecture.png)
+![The VISIT v3 architecture](src/assets/images/System_Architecture.png)
 *Figure 1: The VISIT v3 architecture, incorporating SSM/MLA, multi-bit-depth MoD/MoE, a verified inference loop, and post-quantum cryptographic (PQC) signing/authentication.*
 
 ---
