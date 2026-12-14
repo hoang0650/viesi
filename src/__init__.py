@@ -1,0 +1,36 @@
+from .model import (
+    BitLinear,
+    FastSSMBlock,
+    HybridBlock,
+    HybridBlockConfig,
+    MultiHeadLatentAttention,
+    RecurrentDepthConfig,
+    RecurrentDepthOutput,
+    RecurrentHiddenSpaceDepthLoop,
+    StepVerifierHead,
+    VectorizedBitMoE,
+    VerifierOutput,
+    ViesiConfig,
+    ViesiModel,
+    ViesiOutput,
+)
+
+__version__ = "0.3.1"
+
+__all__ = [
+    "__version__",
+    "BitLinear",
+    "FastSSMBlock",
+    "HybridBlock",
+    "HybridBlockConfig",
+    "MultiHeadLatentAttention",
+    "RecurrentDepthConfig",
+    "RecurrentDepthOutput",
+    "RecurrentHiddenSpaceDepthLoop",
+    "StepVerifierHead",
+    "VectorizedBitMoE",
+    "VerifierOutput",
+    "ViesiConfig",
+    "ViesiModel",
+    "ViesiOutput",
+]

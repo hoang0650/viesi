@@ -2,148 +2,131 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .bitlinear import BitLinear
+from .bitlinear_triton import BitLinear
+from .ssm_kernel import FastSSMBlock
 
 
 @dataclass
 class HybridBlockConfig:
-    hidden_dim: int
-    sliding_window: int = 512
-    latent_dim: int = 128
-    num_heads: int = 12
-    use_bitlinear: bool = True
+    hidden_size: int = 512
+    num_heads: int = 8
+    kv_latent_dim: int = 128
+    intermediate_size: int = 1536
+    num_experts: int = 4
+    top_k: int = 2
+    ssm_d_state: int = 64
+    bit_mode: str = "1.58bit"
+    use_sdpa: bool = True
     dropout: float = 0.0
 
 
-def _make_proj(in_dim: int, out_dim: int, use_bitlinear: bool, bias: bool = False) -> nn.Module:
-    if use_bitlinear:
-        return BitLinear(in_dim, out_dim, bias=bias)
-    return nn.Linear(in_dim, out_dim, bias=bias)
+class MultiHeadLatentAttention(nn.Module):
+    """Compact KV-latent attention using PyTorch fused SDPA."""
 
-
-class LinearSSMBlock(nn.Module):
-    """Mamba-2 / selective linear State Space Model block with O(N) sequence scan."""
-
-    def __init__(self, config: HybridBlockConfig) -> None:
+    def __init__(self, hidden_size: int, num_heads: int, kv_latent_dim: int, dropout: float = 0.0) -> None:
         super().__init__()
-        d = config.hidden_dim
-        self.norm = nn.RMSNorm(d)
-        self.in_proj = _make_proj(d, d * 2, config.use_bitlinear)
-        self.dt_proj = _make_proj(d, d, config.use_bitlinear, bias=True)
-        self.b_proj = _make_proj(d, d, config.use_bitlinear)
-        self.c_proj = _make_proj(d, d, config.use_bitlinear)
-        self.out_proj = _make_proj(d, d, config.use_bitlinear)
-        self.dropout = nn.Dropout(config.dropout)
+        assert hidden_size % num_heads == 0, "hidden_size must be divisible by num_heads"
+        self.hidden_size = hidden_size
+        self.num_heads = num_heads
+        self.head_dim = hidden_size // num_heads
+        self.kv_latent_dim = kv_latent_dim
+        self.dropout = dropout
 
-        # Negative log decay parameter A < 0 for stability
-        self.log_decay = nn.Parameter(torch.full((d,), -1.5))
-        self.d_skip = nn.Parameter(torch.ones(d))
+        self.q_proj = nn.Linear(hidden_size, hidden_size, bias=False)
+        self.kv_down = nn.Linear(hidden_size, kv_latent_dim, bias=False)
+        self.k_up = nn.Linear(kv_latent_dim, hidden_size, bias=False)
+        self.v_up = nn.Linear(kv_latent_dim, hidden_size, bias=False)
+        self.o_proj = nn.Linear(hidden_size, hidden_size, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: [B, T, D]
-        bsz, seq_len, dim = x.shape
-        h_in = self.norm(x)
-        u, gate = self.in_proj(h_in).chunk(2, dim=-1)
-        u = F.silu(u)
-
-        dt = F.softplus(self.dt_proj(h_in))  # [B, T, D]
-        b_vec = self.b_proj(h_in)  # [B, T, D]
-        c_vec = self.c_proj(h_in)  # [B, T, D]
-
-        decay_base = -F.softplus(self.log_decay).view(1, 1, dim)  # < 0
-        alpha = torch.exp(decay_base * dt)  # [B, T, D] in (0, 1)
-        bu = b_vec * u  # [B, T, D]
-
-        # Sequential recurrence along T (clean, deterministic reference implementation)
-        state = torch.zeros((bsz, dim), device=x.device, dtype=torch.float32)
-        ys = []
-        alpha_f = alpha.float()
-        bu_f = bu.float()
-        c_f = c_vec.float()
-        u_f = u.float()
-        d_skip_f = self.d_skip.float().view(1, dim)
-
-        for t in range(seq_len):
-            state = alpha_f[:, t, :] * state + bu_f[:, t, :]
-            y_t = c_f[:, t, :] * state + d_skip_f * u_f[:, t, :]
-            ys.append(y_t)
-
-        y = torch.stack(ys, dim=1).to(dtype=x.dtype)
-        y = y * F.silu(gate)
-        out = self.out_proj(self.dropout(y))
-        return x + out
-
-
-class SparseSlidingWindowMLA(nn.Module):
-    """Sliding window causal attention with Multi-head Latent Attention (MLA) KV compression."""
-
-    def __init__(self, config: HybridBlockConfig) -> None:
-        super().__init__()
-        d = config.hidden_dim
-        if d % config.num_heads != 0:
-            raise ValueError(f"hidden_dim ({d}) must be divisible by num_heads ({config.num_heads})")
-
-        self.num_heads = config.num_heads
-        self.head_dim = d // config.num_heads
-        self.sliding_window = config.sliding_window
-        self.latent_dim = config.latent_dim
-
-        self.norm = nn.RMSNorm(d)
-        self.q_proj = _make_proj(d, d, config.use_bitlinear)
-        # Compress KV into low-rank latent vector c_kv
-        self.kv_down_proj = _make_proj(d, config.latent_dim, config.use_bitlinear)
-        self.k_up_proj = _make_proj(config.latent_dim, d, config.use_bitlinear)
-        self.v_up_proj = _make_proj(config.latent_dim, d, config.use_bitlinear)
-        self.out_proj = _make_proj(d, d, config.use_bitlinear)
-        self.dropout = nn.Dropout(config.dropout)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: [B, T, D]
-        bsz, seq_len, dim = x.shape
-        h = self.norm(x)
-
-        q = self.q_proj(h).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        c_kv = self.kv_down_proj(h)  # [B, T, latent_dim]
-        k = self.k_up_proj(c_kv).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        v = self.v_up_proj(c_kv).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-
-        # Build causal sliding-window mask: allow j <= i and i - j < sliding_window
-        idx = torch.arange(seq_len, device=x.device)
-        row = idx.unsqueeze(1)
-        col = idx.unsqueeze(0)
-        allowed = (col <= row) & ((row - col) < self.sliding_window)
-        # Ensure at least diagonal is allowed
-        allowed = allowed | (row == col)
-
-        attn_mask = torch.zeros((seq_len, seq_len), device=x.device, dtype=q.dtype)
-        attn_mask = attn_mask.masked_fill(~allowed, float("-inf"))
+        bsz, seq_len, _ = x.shape
+        q = self.q_proj(x).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        latent = self.kv_down(x)
+        k = self.k_up(latent).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_up(latent).view(bsz, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
 
         attn_out = F.scaled_dot_product_attention(
             q,
             k,
             v,
-            attn_mask=attn_mask.unsqueeze(0).unsqueeze(0),
-            dropout_p=self.dropout.p if self.training else 0.0,
-            is_causal=False,
+            dropout_p=self.dropout if self.training else 0.0,
+            is_causal=True,
         )
-        merged = attn_out.transpose(1, 2).contiguous().view(bsz, seq_len, dim)
-        return x + self.out_proj(self.dropout(merged))
+        merged = attn_out.transpose(1, 2).contiguous().view(bsz, seq_len, self.hidden_size)
+        return self.o_proj(merged)
+
+
+class VectorizedBitMoE(nn.Module):
+    """Vectorized top-k Mixture of Experts using BitLinear projections (zero Python expert loops)."""
+
+    def __init__(
+        self,
+        hidden_size: int,
+        intermediate_size: int,
+        num_experts: int = 4,
+        top_k: int = 2,
+        bit_mode: str = "1.58bit",
+    ) -> None:
+        super().__init__()
+        self.hidden_size = hidden_size
+        self.intermediate_size = intermediate_size
+        self.num_experts = num_experts
+        self.top_k = min(top_k, num_experts)
+
+        self.router = nn.Linear(hidden_size, num_experts, bias=False)
+        self.w_gate = BitLinear(hidden_size, intermediate_size * num_experts, bit_mode=bit_mode)
+        self.w_up = BitLinear(hidden_size, intermediate_size * num_experts, bit_mode=bit_mode)
+        self.w_down = BitLinear(intermediate_size * num_experts, hidden_size, bit_mode=bit_mode)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, seq_len, d_model = x.shape
+        router_logits = self.router(x)
+        top_vals, top_idx = torch.topk(router_logits, k=self.top_k, dim=-1)
+        top_weights = F.softmax(top_vals, dim=-1)
+
+        # Dense-batched expert bank projection followed by top-k routing mask
+        g = F.silu(self.w_gate(x)).view(bsz, seq_len, self.num_experts, self.intermediate_size)
+        u = self.w_up(x).view(bsz, seq_len, self.num_experts, self.intermediate_size)
+        expert_out = self.w_down((g * u).view(bsz, seq_len, self.num_experts * self.intermediate_size))
+        expert_out = expert_out.view(bsz, seq_len, 1, d_model).expand(bsz, seq_len, self.num_experts, d_model)
+
+        routing_mask = torch.zeros((bsz, seq_len, self.num_experts), device=x.device, dtype=top_weights.dtype)
+        routing_mask.scatter_(-1, top_idx, top_weights)
+        mixed = (expert_out * routing_mask.unsqueeze(-1).to(expert_out.dtype)).sum(dim=2)
+        return mixed
 
 
 class HybridBlock(nn.Module):
-    """Single VIESI backbone block: either Linear SSM or Sparse Sliding Window MLA."""
+    """Hybrid SSM + MLA + Vectorized BitLinear MoE block."""
 
-    def __init__(self, config: HybridBlockConfig, use_attention: bool = False) -> None:
+    def __init__(self, config: HybridBlockConfig) -> None:
         super().__init__()
-        self.use_attention = use_attention
-        if use_attention:
-            self.core: nn.Module = SparseSlidingWindowMLA(config)
-        else:
-            self.core = LinearSSMBlock(config)
+        self.config = config
+        self.norm1 = nn.RMSNorm(config.hidden_size) if hasattr(nn, "RMSNorm") else nn.LayerNorm(config.hidden_size)
+        self.ssm = FastSSMBlock(d_model=config.hidden_size, d_state=config.ssm_d_state)
+        self.mla = MultiHeadLatentAttention(
+            hidden_size=config.hidden_size,
+            num_heads=config.num_heads,
+            kv_latent_dim=config.kv_latent_dim,
+            dropout=config.dropout,
+        )
+        self.norm2 = nn.RMSNorm(config.hidden_size) if hasattr(nn, "RMSNorm") else nn.LayerNorm(config.hidden_size)
+        self.moe = VectorizedBitMoE(
+            hidden_size=config.hidden_size,
+            intermediate_size=config.intermediate_size,
+            num_experts=config.num_experts,
+            top_k=config.top_k,
+            bit_mode=config.bit_mode,
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.core(x)
+        h = self.norm1(x)
+        seq_mix = 0.5 * self.ssm(h) + 0.5 * self.mla(h)
+        x = x + seq_mix
+        x = x + self.moe(self.norm2(x))
+        return x
