@@ -1,0 +1,37 @@
+profile: long_context
+model:
+  vocab_size: 32000
+  hidden_dim: 768
+  num_layers: 16
+  attention_interval: 8
+  sliding_window: 512
+  latent_dim: 128
+  num_heads: 12
+  tie_embeddings: true
+  use_bitlinear: true
+  weight_bits: 1.58
+  act_bits: 8
+  bitlinear_eps: 1.0e-5
+  dropout: 0.0
+security:
+  pqc_enabled: true
+  pqc_algorithm: ML-DSA-65
+  pqc_key_id: viesi-pqc-key-01
+mod_moe:
+  num_experts: 8
+  top_k: 2
+  expert_ffn_mult: 2.0
+  mod_keep_ratio: 0.60
+  router_aux_loss_weight: 0.01
+  mod_aux_loss_weight: 0.01
+recurrent_depth:
+  enabled: true
+  max_loops: 2
+  early_exit_delta_threshold: 0.03
+  early_exit_consistency_threshold: 0.90
+  anchor_trigger_rate_target: 0.15
+  shared_weights: true
+  use_verifier: true
+  compile_step: false
+  verifier_loss_weight: 0.05
+  latent_carry_over: true

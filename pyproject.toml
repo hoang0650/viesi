@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viesi"
+version = "0.3.0"
+description = "VIESI standalone Python library for hybrid SSM/MLA, MoD/MoE, BitLinear, and recurrent latent depth models"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+  {name = "Phan Hoang"}
+]
+keywords = ["viesi", "mamba", "ssm", "mla", "moe", "bitlinear", "quantization", "pqc", "pytorch"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = [
+    "torch>=2.1",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+hf = ["transformers>=4.40", "safetensors>=0.4"]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/hoang0650/viesi"
+Repository = "https://github.com/hoang0650/viesi"
+Issues = "https://github.com/hoang0650/viesi/issues"
+
+[tool.setuptools]
+py-modules = ["viesi"]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+viesi = ["../configs/*.yaml"]
