@@ -54,6 +54,15 @@ class ViesiConfig:
     max_loops: Optional[int] = None
     bit_mode: Optional[str] = None
     ssm_d_state: Optional[int] = None
+    ssm_impl: str = "diagonal"
+    ssm_expand: int = 2
+    ssm_headdim: int = 64
+    ssm_d_conv: int = 4
+    use_mod: bool = True
+    use_moe: bool = True
+    quantize_activations: bool = True
+    prefill_chunk_size: int = 4096
+    static_kv_cache: bool = False
 
     def __post_init__(self) -> None:
         if self.hidden_size is not None:
@@ -89,6 +98,9 @@ class ViesiConfig:
         self.mod_moe.act_bits = self.act_bits
         self.mod_moe.eps = self.bitlinear_eps
         self.mod_moe.dropout = self.dropout
+        self.mod_moe.use_mod = self.use_mod
+        self.mod_moe.use_moe = self.use_moe
+        self.mod_moe.quantize_activations = self.quantize_activations
         self.recurrent_depth.hidden_dim = self.hidden_dim
         self.recurrent_depth.dropout = self.dropout
 
@@ -103,6 +115,10 @@ class ViesiConfig:
         weight_bits = float(m.get("weight_bits", 1.58))
         act_bits = int(m.get("act_bits", 8))
         eps = float(m.get("bitlinear_eps", 1e-5))
+        use_mod = bool(m.get("use_mod", mm.get("use_mod", True)))
+        use_moe = bool(m.get("use_moe", mm.get("use_moe", True)))
+        quantize_activations = bool(m.get("quantize_activations", mm.get("quantize_activations", True)))
+        ssm_state = m.get("ssm_d_state", m.get("d_state"))
         mm.setdefault("hidden_dim", hidden_dim)
         mm.setdefault("use_bitlinear", use_bitlinear)
         mm.setdefault("weight_bits", weight_bits)
@@ -134,6 +150,16 @@ class ViesiConfig:
             verifier_loss_weight=verifier_loss_weight,
             mod_moe=MoDAndMoEConfig(**known_mm),
             recurrent_depth=RecurrentDepthConfig(**known_rd),
+            ssm_impl=str(m.get("ssm_impl", "diagonal")),
+            ssm_expand=int(m.get("ssm_expand", 2)),
+            ssm_headdim=int(m.get("ssm_headdim", 64)),
+            ssm_d_conv=int(m.get("ssm_d_conv", 4)),
+            ssm_d_state=None if ssm_state is None else int(ssm_state),
+            use_mod=use_mod,
+            use_moe=use_moe,
+            quantize_activations=quantize_activations,
+            prefill_chunk_size=int(m.get("prefill_chunk_size", 4096)),
+            static_kv_cache=bool(m.get("static_kv_cache", str(m.get("ssm_impl", "diagonal")) == "mamba2")),
         )
 
     @classmethod
@@ -182,6 +208,13 @@ class ViesiModel(nn.Module):
             act_bits=config.act_bits,
             dropout=config.dropout,
             eps=config.bitlinear_eps,
+            quantize_activations=config.quantize_activations,
+            ssm_impl=config.ssm_impl,
+            d_state=64 if config.ssm_d_state is None else int(config.ssm_d_state),
+            d_conv=config.ssm_d_conv,
+            expand=config.ssm_expand,
+            headdim=config.ssm_headdim,
+            static_kv_cache=config.static_kv_cache,
         )
         self.layers = nn.ModuleList(
             [
@@ -211,6 +244,53 @@ class ViesiModel(nn.Module):
     def gradient_checkpointing_disable(self) -> None:
         self.gradient_checkpointing = False
 
+    @property
+    def ssm_backend(self) -> str:
+        """Active SSM kernel: ``mamba_ssm``, ``fla``, or ``pytorch``."""
+        if self.config.ssm_impl != "mamba2":
+            return "pytorch"
+        from .mamba2_block import active_ssm_backend
+
+        return active_ssm_backend()
+
+    def prefill(
+        self,
+        input_ids: torch.Tensor,
+        chunk_size: Optional[int] = None,
+        num_logits_to_keep: int = 1,
+        cache: Optional[ViesiCache] = None,
+        carry_state: Optional[torch.Tensor] = None,
+    ) -> ViesiOutput:
+        """Run the prompt in chunks so activations stay O(chunk), carrying SSM and window state."""
+        size = self.config.prefill_chunk_size if chunk_size is None else chunk_size
+        length = input_ids.shape[1]
+        if size is None or size <= 0 or length <= size:
+            return self.forward(
+                input_ids,
+                carry_state=carry_state,
+                cache=cache,
+                use_cache=True,
+                num_logits_to_keep=num_logits_to_keep,
+            )
+        out: Optional[ViesiOutput] = None
+        for start in range(0, length, size):
+            end = min(start + size, length)
+            last = end == length
+            out = self.forward(
+                input_ids[:, start:end],
+                carry_state=carry_state if start == 0 else None,
+                cache=cache,
+                use_cache=True,
+                num_logits_to_keep=num_logits_to_keep if last else 0,
+            )
+            cache = out.cache
+        assert out is not None
+        return out
+
+    def decode_one_token(self, input_ids: torch.Tensor, cache: ViesiCache) -> ViesiOutput:
+        """One cached token. Shapes stay ``(B, 1)``; this path does not sync the host."""
+        return self.forward(input_ids, cache=cache, use_cache=True, num_logits_to_keep=1)
+
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -219,6 +299,7 @@ class ViesiModel(nn.Module):
         anchor_mask: Optional[torch.Tensor] = None,
         cache: Optional[ViesiCache] = None,
         use_cache: bool = False,
+        num_logits_to_keep: Optional[int] = None,
     ) -> ViesiOutput:
         if input_ids.ndim != 2:
             raise ValueError(f"Expected input_ids [B, T], got {tuple(input_ids.shape)}")
@@ -279,10 +360,15 @@ class ViesiModel(nn.Module):
             anchor_scores = depth_out.anchor_scores
 
         h_norm = self.final_norm(h)
-        if self.lm_head is not None:
-            logits = self.lm_head(h_norm)
+        if labels is None and num_logits_to_keep is not None and num_logits_to_keep <= 0:
+            logits = h_norm.new_empty(h_norm.shape[0], 0, self.config.vocab_size)
         else:
-            logits = F.linear(h_norm, self.token_embedding.weight)
+            if labels is None and num_logits_to_keep is not None and num_logits_to_keep > 0:
+                h_norm = h_norm[:, -num_logits_to_keep :]
+            if self.lm_head is not None:
+                logits = self.lm_head(h_norm)
+            else:
+                logits = F.linear(h_norm, self.token_embedding.weight)
 
         loss: Optional[torch.Tensor] = None
         if labels is not None:
@@ -423,15 +509,31 @@ class ViesiClient:
         max_new_tokens: int = 16,
         carry_state: Optional[torch.Tensor] = None,
         use_cache: bool = True,
+        compile_decode: bool = False,
+        num_logits_to_keep: int = 1,
     ) -> Dict[str, Any]:
-        """Greedy decode. With ``use_cache`` each new token is O(1) in the prefix length."""
+        """Greedy decode. Prefill is chunked; each new token uses the cache.
+
+        ``compile_decode`` wraps ``decode_one_token`` in ``torch.compile(..., mode='reduce-overhead')``,
+        which captures a CUDA graph on GPU. It is off by default.
+        """
         self.model.eval()
         ids = input_ids.to(self.device)
         prompt_carry = carry_state.to(self.device) if carry_state is not None else None
         loops: List[torch.Tensor] = []
         exits: List[torch.Tensor] = []
+        step = self.model.decode_one_token
+        if compile_decode and use_cache:
+            step = torch.compile(step, mode="reduce-overhead")
         with torch.inference_mode():
-            out = self.model(input_ids=ids, carry_state=prompt_carry, use_cache=use_cache)
+            if use_cache:
+                out = self.model.prefill(
+                    ids,
+                    num_logits_to_keep=num_logits_to_keep,
+                    carry_state=prompt_carry,
+                )
+            else:
+                out = self.model(input_ids=ids, carry_state=prompt_carry, use_cache=False)
             if out.avg_loops is not None:
                 loops.append(out.avg_loops.detach())
             if out.early_exit_rate is not None:
@@ -441,7 +543,7 @@ class ViesiClient:
             cache = out.cache
             for _ in range(max(0, max_new_tokens - 1)):
                 if use_cache and cache is not None:
-                    out = self.model(input_ids=next_tok, cache=cache, use_cache=True)
+                    out = step(next_tok, cache)
                     cache = out.cache
                 else:
                     ids = torch.cat((ids, next_tok), dim=1)

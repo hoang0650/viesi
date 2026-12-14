@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+- Fast inference config `configs/fast.yaml` and the same-size benchmark variant `configs/fast_e1.yaml` (about 139M). MoD, MoE, recurrent depth, the verifier, and BitLinear activation quantization are off. The mixer is a Mamba-2 SSD block.
+- `ViesiModel.ssm_backend` is `mamba_ssm` or `fla` only after a one-time CUDA check against the PyTorch reference scan. Otherwise it is `pytorch`. The reference state is `(batch, heads, headdim, d_state)` and is not a `(batch, length, hidden, d_state)` tensor.
+- Sliding-window attention tries `flash_attn_func(..., window_size=...)` on CUDA, then FlexAttention `BlockMask` (PyTorch 2.5+), then blocked SDPA. A static KV ring (`AttnRing`) is used when `static_kv_cache` is on.
+- `prefill()` runs the prompt in chunks (default 4096) and carries SSM state plus the window cache. `num_logits_to_keep` limits the LM head (generate uses 1). `decode_one_token` is the single-token step. `generate(..., compile_decode=True)` compiles that step with `mode="reduce-overhead"`.
+- Optional extra `pip install viesi[fast]` lists mamba-ssm, causal-conv1d, flash-linear-attention, and flash-attn. The base install does not depend on them.
+- `benchmarks/fair_bench.py` compares `fast_e1` with a parameter-matched HF Llama (bf16, last-token logits, StaticCache, compiled and eager decode). It records whatever the machine actually measures.
+- No speedup over Llama is claimed for 0.3.2. The 0.3.1 GPU run (RTX 4090, ~139M, bf16) was slower and used more memory than Llama; that is why this path exists. Re-measure with `benchmarks/fair_bench.py`.
+
 ## 0.3.1
 
 - Chunked parallel SSM scan in pure PyTorch (`parallel_ssm_scan`). It implements the same diagonal recurrence as the 0.3.0 token loop. `VIESI_SSM_SEQUENTIAL=1` keeps that loop. On CUDA, `VIESI_SSM_BACKEND=auto` tries mamba-ssm's selective scan and flash-linear-attention and keeps them only when a one-time check matches the PyTorch scan.

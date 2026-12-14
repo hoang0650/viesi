@@ -24,6 +24,9 @@ class MoDAndMoEConfig:
     act_bits: int = 8
     eps: float = 1e-5
     dropout: float = 0.0
+    use_mod: bool = True
+    use_moe: bool = True
+    quantize_activations: bool = True
 
 
 def _bits_and_mode(bit_mode: Optional[str], weight_bits: float) -> float:
@@ -42,9 +45,10 @@ class _ExpertFFN(nn.Module):
         super().__init__()
         inner = max(hidden_dim, int(round(hidden_dim * mult)))
         if cfg is not None and cfg.use_bitlinear:
-            self.w1: nn.Module = BitLinear(hidden_dim, inner, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps)
-            self.w2: nn.Module = BitLinear(hidden_dim, inner, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps)
-            self.w3: nn.Module = BitLinear(inner, hidden_dim, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps)
+            qact = cfg.quantize_activations
+            self.w1: nn.Module = BitLinear(hidden_dim, inner, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps, quantize_activations=qact)
+            self.w2: nn.Module = BitLinear(hidden_dim, inner, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps, quantize_activations=qact)
+            self.w3: nn.Module = BitLinear(inner, hidden_dim, bias=False, weight_bits=cfg.weight_bits, act_bits=cfg.act_bits, eps=cfg.eps, quantize_activations=qact)
         else:
             self.w1 = nn.Linear(hidden_dim, inner, bias=False)
             self.w2 = nn.Linear(hidden_dim, inner, bias=False)
@@ -109,11 +113,17 @@ class MoDAndMoEBlock(nn.Module):
         self.config = config
         d = config.hidden_dim
         self.norm = nn.RMSNorm(d)
-        self.mod_router = nn.Linear(d, 1, bias=False)
-        self.moe_router = nn.Linear(d, config.num_experts, bias=False)
-        self.experts = nn.ModuleList(
-            [_ExpertFFN(d, config.expert_ffn_mult, config, config.dropout) for _ in range(config.num_experts)]
-        )
+        self.mod_router = nn.Linear(d, 1, bias=False) if config.use_mod else None
+        if config.use_moe:
+            self.moe_router = nn.Linear(d, config.num_experts, bias=False)
+            self.experts = nn.ModuleList(
+                [_ExpertFFN(d, config.expert_ffn_mult, config, config.dropout) for _ in range(config.num_experts)]
+            )
+            self.dense = None
+        else:
+            self.moe_router = None
+            self.experts = nn.ModuleList()
+            self.dense = _ExpertFFN(d, config.expert_ffn_mult, config, config.dropout)
 
     def _keep_count(self, seq_len: int) -> int:
         keep_ratio = min(max(self.config.mod_keep_ratio, 0.05), 1.0)
@@ -139,6 +149,15 @@ class MoDAndMoEBlock(nn.Module):
         batch, seq_len, dim = x.shape
         device = x.device
         dtype = x.dtype
+        if not self.config.use_mod:
+            zeros = torch.zeros((), device=x.device, dtype=torch.float32)
+            if self.dense is not None:
+                y = self.dense(self.norm(x))
+                load = torch.zeros(max(1, self.config.num_experts), device=x.device, dtype=torch.float32)
+                return MoDAndMoEOutput(x + y, zeros, zeros, load, None)
+            ones = torch.ones(batch * seq_len, 1, device=device, dtype=dtype)
+            gated, expert_load, _probs_mean = self._moe(x.reshape(-1, dim), ones)
+            return MoDAndMoEOutput(x + gated.view(batch, seq_len, dim).to(dtype=dtype), zeros, zeros, expert_load, None)
         keep_ratio = min(max(self.config.mod_keep_ratio, 0.05), 1.0)
         mod_scores = self.mod_router(self.norm(x)).squeeze(-1)
         mod_probs = torch.sigmoid(mod_scores)

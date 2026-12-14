@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "viesi"
-version = "0.3.1"
+version = "0.3.2"
 description = "VIESI hybrid SSM/MLA, MoD/MoE, BitLinear, and recurrent latent depth"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,6 +33,12 @@ dependencies = [
 accel = [
   "mamba-ssm>=2.2.0; platform_system == 'Linux'",
   "flash-linear-attention>=0.2.0",
+]
+fast = [
+  "mamba-ssm>=2.2.0; platform_system == 'Linux'",
+  "causal-conv1d>=1.4.0; platform_system == 'Linux'",
+  "flash-linear-attention>=0.2.0",
+  "flash-attn>=2.6.0; platform_system == 'Linux'",
 ]
 hf = ["transformers>=4.40", "safetensors>=0.4"]
 dev = ["pytest>=7.0", "build>=1.0", "twine>=5.0"]

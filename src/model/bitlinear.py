@@ -111,6 +111,7 @@ class BitLinear(nn.Module):
         eps: float = 1e-5,
         bit_mode: str | None = None,
         use_packed_inference: bool = True,
+        quantize_activations: bool = True,
     ) -> None:
         super().__init__()
         self.in_features = in_features
@@ -121,6 +122,7 @@ class BitLinear(nn.Module):
         self.act_bits = act_bits
         self.eps = eps
         self.use_packed_inference = use_packed_inference
+        self.quantize_activations = quantize_activations
 
         self.norm = nn.RMSNorm(in_features, eps=eps)
         self.weight = nn.Parameter(torch.empty(out_features, in_features))
@@ -194,7 +196,7 @@ class BitLinear(nn.Module):
         return out
 
     def _activation(self, norm_x: torch.Tensor) -> torch.Tensor:
-        if self.weight_bits >= 16.0 or self.act_bits <= 0:
+        if not self.quantize_activations or self.weight_bits >= 16.0 or self.act_bits <= 0:
             return norm_x
         q_x, x_scale = quantize_activations_int_n(norm_x, num_bits=self.act_bits, eps=self.eps)
         return q_x * x_scale

@@ -1,0 +1,41 @@
+# Same-size benchmark variant of `fast` (~139M). One expert is not used: the
+# FFN is the dense SwiGLU from `fast`, which is the top-1 / single-expert case
+# without a router. Point benchmarks/fair_bench.py at this file.
+profile: fast_e1
+model:
+  vocab_size: 32000
+  hidden_dim: 768
+  num_layers: 16
+  attention_interval: 8
+  sliding_window: 512
+  latent_dim: 128
+  num_heads: 12
+  tie_embeddings: true
+  use_bitlinear: false
+  quantize_activations: false
+  dropout: 0.0
+  ssm_impl: mamba2
+  ssm_d_state: 64
+  ssm_d_conv: 4
+  ssm_expand: 2
+  ssm_headdim: 64
+  use_mod: false
+  use_moe: false
+  prefill_chunk_size: 4096
+  static_kv_cache: true
+security:
+  pqc_enabled: true
+  pqc_algorithm: ML-DSA-65
+  pqc_key_id: viesi-pqc-key-01
+mod_moe:
+  num_experts: 1
+  top_k: 1
+  expert_ffn_mult: 2.12
+  mod_keep_ratio: 1.0
+  use_mod: false
+  use_moe: false
+recurrent_depth:
+  enabled: false
+  use_verifier: false
+  max_loops: 0
+  verifier_loss_weight: 0.0
