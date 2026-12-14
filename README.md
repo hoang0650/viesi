@@ -140,7 +140,32 @@ out = client.generate(prompt_ids, max_new_tokens=8)
 
 Do not treat this README as a speed claim. Long-context latency, throughput, and GPU memory versus a same-size Transformer have to be measured on the target GPU (see `src/benchmark.py` and the attached bench script). A CPU micro-benchmark only checks the scan and a small model.
 
-## 6. Working guidelines for programming agents (Codex, Grokbot, ...)
+## 6. Fast inference path (0.3.2)
+
+`configs/fast.yaml` and `configs/fast_e1.yaml` turn off Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization. Each SSM layer is a Mamba-2 mixer (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M variant intended for a matched Llama comparison.
+
+`model.ssm_backend` reports the kernel actually selected:
+
+- `mamba_ssm` — fused chunk scan (and causal-conv1d when that call succeeds), only if a one-time CUDA probe matches the PyTorch reference
+- `fla` — flash-linear-attention, under the same probe, and only for a state size of 1
+- `pytorch` — the reference SSD scan, which is what CPU and a missing or mismatched kernel use
+
+Attention on CUDA tries FlashAttention's `window_size`, then FlexAttention's block mask, then blocked SDPA. The mask for the blocked path is per query block, not a full `L×L` matrix. With `static_kv_cache: true`, keys live in a fixed window ring.
+
+```python
+out = model.prefill(prompt_ids, num_logits_to_keep=1)  # chunked; logits are (B, 1, V)
+step = model.decode_one_token(next_id, out.cache)
+```
+
+`ViesiClient.generate(..., compile_decode=True)` compiles `decode_one_token` with `torch.compile(..., mode="reduce-overhead")`. Leave it off unless you are on a GPU and want a CUDA graph.
+
+Install the optional kernels with `pip install viesi[fast]` (Linux, CUDA). The default install stays PyTorch-only so CPU tests run without those packages.
+
+`benchmarks/fair_bench.py` is the measurement script (bf16, last-token logits, compiled and eager decode, VIESI chunked prefill vs a parameter-matched Llama). It does not bake in a speedup. The published 0.3.1 RTX 4090 run was slower than Llama; 0.3.2 has to be timed on a GPU before anyone treats it as faster.
+
+Older profiles (`balanced`, `long_context`, `reasoning`, `formal_verification`) still build the diagonal SSM, MoD/MoE, and recurrent depth from 0.3.1.
+
+## 7. Working guidelines for programming agents (Codex, Grokbot, ...)
 
 1. **Pre-fix check:** Review the directory structure, YAML configuration, and relevant tests before modifying the source code.
 2. **Maintain shape & contract:** All model blocks must preserve the dimensions `[batch, seq_len, hidden_dim]` for hidden tensors and return all required telemetry/loss fields.

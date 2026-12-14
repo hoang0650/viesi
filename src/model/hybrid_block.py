@@ -8,6 +8,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .bitlinear import BitLinear
+from .mamba2_block import AttnRing, Mamba2Block
 from .mod_moe import VectorizedBitMoE
 from .ssm_kernel import ssm_scan
 
@@ -34,6 +35,13 @@ class HybridBlockConfig:
     eps: float = 1e-5
     hidden_size: Optional[int] = None
     kv_latent_dim: Optional[int] = None
+    quantize_activations: bool = True
+    ssm_impl: str = "diagonal"
+    d_state: int = 64
+    d_conv: int = 4
+    expand: int = 2
+    headdim: int = 64
+    static_kv_cache: bool = False
 
     def __post_init__(self) -> None:
         if self.hidden_size is not None:
@@ -51,6 +59,7 @@ def _make_proj(in_dim: int, out_dim: int, cfg: HybridBlockConfig, bias: bool = F
             weight_bits=cfg.weight_bits,
             act_bits=cfg.act_bits,
             eps=cfg.eps,
+            quantize_activations=cfg.quantize_activations,
         )
     return nn.Linear(in_dim, out_dim, bias=bias)
 
@@ -89,6 +98,68 @@ class LinearSSMBlock(nn.Module):
         if use_cache or state is not None:
             return out, hidden[:, -1].detach()
         return out
+
+
+def _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout, block=256):
+    """Sliding-window SDPA in blocks so the mask is O(block * window), never O(L^2)."""
+    out = torch.empty_like(q)
+    qlen = q.shape[-2]
+    for start in range(0, qlen, block):
+        end = min(start + block, qlen)
+        q_abs0 = q_pos0 + start
+        k_begin = max(0, (q_abs0 - window + 1) - k_pos0)
+        k_end = min(k.shape[-2], (q_pos0 + end) - k_pos0)
+        q_b = q[:, :, start:end]
+        k_b = k[:, :, k_begin:k_end]
+        v_b = v[:, :, k_begin:k_end]
+        qb = end - start
+        kb = k_end - k_begin
+        q_abs = q_abs0 + torch.arange(qb, device=q.device).view(-1, 1)
+        k_abs = k_pos0 + k_begin + torch.arange(kb, device=q.device).view(1, -1)
+        allowed = (k_abs <= q_abs) & ((q_abs - k_abs) < window) | (q_abs == k_abs)
+        mask = torch.zeros(qb, kb, device=q.device, dtype=q.dtype)
+        mask = mask.masked_fill(~allowed, float("-inf"))
+        out[:, :, start:end] = F.scaled_dot_product_attention(
+            q_b, k_b, v_b, attn_mask=mask, dropout_p=dropout, is_causal=False
+        )
+    return out
+
+
+def _flash_sliding(q, k, v, window, dropout):
+    try:
+        from flash_attn import flash_attn_func
+    except Exception:
+        return None
+    try:
+        left = -1 if window >= q.shape[-2] else window - 1
+        out = flash_attn_func(
+            q.transpose(1, 2),
+            k.transpose(1, 2),
+            v.transpose(1, 2),
+            dropout_p=dropout,
+            causal=True,
+            window_size=(left, 0),
+        )
+        return out.transpose(1, 2)
+    except Exception:
+        return None
+
+
+def _flex_sliding(q, k, v, window):
+    try:
+        from torch.nn.attention.flex_attention import create_block_mask, flex_attention
+    except Exception:
+        return None
+    try:
+        _b, _h, length, _d = q.shape
+
+        def mask_mod(batch, head, q_idx, kv_idx):
+            return (q_idx >= kv_idx) & ((q_idx - kv_idx) < window)
+
+        block = create_block_mask(mask_mod, None, None, length, length, device=q.device)
+        return flex_attention(q, k, v, block_mask=block)
+    except Exception:
+        return None
 
 
 class MultiHeadLatentAttention(nn.Module):
@@ -137,6 +208,7 @@ class MultiHeadLatentAttention(nn.Module):
         self.v_up = _make_proj(kv_latent_dim, hidden_size, cfg)
         self.o_proj = _make_proj(hidden_size, hidden_size, cfg)
         self.dropout = nn.Dropout(dropout)
+        self.static_kv_cache = False
 
     def _shape(self, t: torch.Tensor, batch: int, length: int) -> torch.Tensor:
         return t.view(batch, length, self.num_heads, self.head_dim).transpose(1, 2)
@@ -146,9 +218,18 @@ class MultiHeadLatentAttention(nn.Module):
         klen = k.shape[-2]
         window = self.sliding_window
         dropout = self.dropout_p if self.training else 0.0
+        if q.is_cuda and qlen == klen and q_pos0 == k_pos0:
+            flashed = _flash_sliding(q, k, v, window, dropout)
+            if flashed is not None:
+                return flashed
+            flexed = _flex_sliding(q, k, v, window)
+            if flexed is not None:
+                return flexed
         full_causal = k_pos0 == 0 and q_pos0 == 0 and qlen == klen and window >= qlen
         if full_causal:
             return F.scaled_dot_product_attention(q, k, v, dropout_p=dropout, is_causal=True)
+        if qlen > 512 and window < qlen:
+            return _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout)
         q_abs = q_pos0 + torch.arange(qlen, device=q.device).view(-1, 1)
         k_abs = k_pos0 + torch.arange(klen, device=q.device).view(1, -1)
         allowed = (k_abs <= q_abs) & ((q_abs - k_abs) < window) | (q_abs == k_abs)
@@ -156,7 +237,9 @@ class MultiHeadLatentAttention(nn.Module):
         mask = mask.masked_fill(~allowed, float("-inf"))
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout, is_causal=False)
 
-    def forward(self, x: torch.Tensor, kv_cache: Optional[torch.Tensor] = None, use_cache: bool = False):
+    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False):
+        if isinstance(kv_cache, AttnRing) or (use_cache and kv_cache is None and self.static_kv_cache):
+            return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None, use_cache)
         batch, qlen, dim = x.shape
         h = self.norm(x)
         q = self._shape(self.q_proj(h), batch, qlen)
@@ -181,6 +264,30 @@ class MultiHeadLatentAttention(nn.Module):
             return out, stored
         return out
 
+    def _forward_ring(self, x: torch.Tensor, ring: Optional[AttnRing], use_cache: bool):
+        batch, qlen, dim = x.shape
+        h = self.norm(x)
+        q = self._shape(self.q_proj(h), batch, qlen)
+        c_new = self.kv_down(h)
+        if ring is None:
+            ring = AttnRing.allocate(batch, self.sliding_window, self.kv_latent_dim, x.device, c_new.dtype)
+        hist = ring.valid()
+        if hist.numel() == 0:
+            c_all = c_new
+            hist_len = 0
+        else:
+            c_all = torch.cat((hist, c_new), dim=1)
+            hist_len = hist.shape[1]
+        k = self._shape(self.k_up(c_all), batch, c_all.shape[1])
+        v = self._shape(self.v_up(c_all), batch, c_all.shape[1])
+        attn = self._attend(q, k, v, q_pos0=hist_len, k_pos0=0)
+        merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
+        out = x + self.o_proj(self.dropout(merged))
+        ring.append(c_new.detach())
+        if use_cache or ring is not None:
+            return out, ring
+        return out
+
 
 class SparseSlidingWindowMLA(MultiHeadLatentAttention):
     """0.3.0 name. Constructed from `HybridBlockConfig`."""
@@ -201,12 +308,30 @@ class SparseSlidingWindowMLA(MultiHeadLatentAttention):
 
 
 class HybridBlock(nn.Module):
-    """One backbone block: SSM, or sliding-window MLA when ``use_attention`` is set."""
+    """One backbone block: diagonal SSM, Mamba-2, or sliding-window MLA."""
 
     def __init__(self, config: HybridBlockConfig, use_attention: bool = False) -> None:
         super().__init__()
         self.use_attention = use_attention
-        self.core: nn.Module = SparseSlidingWindowMLA(config) if use_attention else LinearSSMBlock(config)
+        if use_attention:
+            self.core: nn.Module = SparseSlidingWindowMLA(config)
+            self.core.static_kv_cache = config.static_kv_cache
+        elif config.ssm_impl == "mamba2":
+            self.core = Mamba2Block(
+                d_model=config.hidden_dim,
+                d_state=config.d_state,
+                d_conv=config.d_conv,
+                expand=config.expand,
+                headdim=config.headdim,
+                use_bitlinear=config.use_bitlinear,
+                weight_bits=config.weight_bits,
+                act_bits=config.act_bits,
+                eps=config.eps,
+                quantize_activations=config.quantize_activations,
+                dropout=config.dropout,
+            )
+        else:
+            self.core = LinearSSMBlock(config)
 
     def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False):
         want = use_cache or cache is not None
