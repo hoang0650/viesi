@@ -1,3 +1,5 @@
+"""Installable VIESI package (``import viesi``)."""
+
 from .model import (
     BitLinear,
     FastSSMBlock,
@@ -10,6 +12,8 @@ from .model import (
     StepVerifierHead,
     VectorizedBitMoE,
     VerifierOutput,
+    ViesiCache,
+    ViesiClient,
     ViesiConfig,
     ViesiModel,
     ViesiOutput,
@@ -30,6 +34,8 @@ __all__ = [
     "StepVerifierHead",
     "VectorizedBitMoE",
     "VerifierOutput",
+    "ViesiCache",
+    "ViesiClient",
     "ViesiConfig",
     "ViesiModel",
     "ViesiOutput",

@@ -29,8 +29,13 @@ def generate_tokens(
     loops_hist = []
     exit_hist = []
 
+    cache = None
     for _ in range(max_new_tokens):
-        out = model(input_ids=cur_ids, carry_state=cur_carry)
+        if cache is None:
+            out = model(input_ids=cur_ids, carry_state=cur_carry, use_cache=True)
+        else:
+            out = model(input_ids=cur_ids[:, -1:], cache=cache, use_cache=True)
+        cache = out.cache
         next_token = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
         cur_ids = torch.cat([cur_ids, next_token], dim=1)
         if out.carry_state is not None:

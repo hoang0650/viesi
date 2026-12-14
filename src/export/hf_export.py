@@ -3,8 +3,13 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
+
+_SRC = Path(__file__).resolve().parents[1]
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
 
 import torch
 import yaml
@@ -124,6 +129,8 @@ class ViesiHFConfig(PretrainedConfig):
                 "num_heads": self.num_heads,
                 "tie_embeddings": self.tie_word_embeddings,
                 "use_bitlinear": self.use_bitlinear,
+                "weight_bits": self.weight_bits,
+                "act_bits": self.act_bits,
                 "bitlinear_eps": self.bitlinear_eps,
                 "dropout": self.dropout,
             },

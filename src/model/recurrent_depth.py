@@ -31,6 +31,7 @@ class RecurrentDepthOutput:
     early_exit_rate: torch.Tensor
     active_anchor_rate: torch.Tensor
     verifier_loss: torch.Tensor
+    anchor_scores: Optional[torch.Tensor] = None
 
 
 class _LatentRefinementCell(nn.Module):
@@ -89,12 +90,44 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
         mask.scatter_(-1, topk_idx, True)
         return mask
 
+    def _active_tokens(
+        self,
+        current: torch.Tensor,
+        anchor_mask: Optional[torch.Tensor],
+        anchor_score_cache: Optional[torch.Tensor],
+        use_cache: bool,
+    ) -> tuple[torch.Tensor, Optional[torch.Tensor]]:
+        """Pick anchor tokens. Scores stay on device; nothing is copied back per step."""
+        if anchor_mask is not None:
+            return anchor_mask.to(device=current.device, dtype=torch.bool), None
+        rate = min(max(self.config.anchor_trigger_rate_target, 0.0), 1.0)
+        batch, seq_len, _ = current.shape
+        if rate <= 0.0:
+            return torch.zeros((batch, seq_len), device=current.device, dtype=torch.bool), None
+        if rate >= 1.0:
+            return torch.ones((batch, seq_len), device=current.device, dtype=torch.bool), None
+        scores = self.anchor_scorer(current).squeeze(-1)
+        if anchor_score_cache is not None and anchor_score_cache.numel() > 0:
+            all_scores = torch.cat((anchor_score_cache, scores), dim=1)
+        else:
+            all_scores = scores
+        total = all_scores.shape[1]
+        k = max(1, min(total, int(round(total * rate))))
+        topk_idx = torch.topk(all_scores, k=k, dim=-1).indices
+        offset = total - seq_len
+        positions = torch.arange(seq_len, device=current.device) + offset
+        active = (topk_idx.unsqueeze(-1) == positions.view(1, 1, -1)).any(dim=1)
+        stored = all_scores.detach() if (use_cache or anchor_score_cache is not None) else None
+        return active, stored
+
     def forward(
         self,
         hidden_states: torch.Tensor,
         carry_state: Optional[torch.Tensor] = None,
         anchor_mask: Optional[torch.Tensor] = None,
         h_anchor_ref: Optional[torch.Tensor] = None,
+        anchor_score_cache: Optional[torch.Tensor] = None,
+        use_cache: bool = False,
     ) -> RecurrentDepthOutput:
         bsz, seq_len, _ = hidden_states.shape
         device = hidden_states.device
@@ -106,7 +139,9 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
             else hidden_states
         )
         anchor_ref = h_anchor_ref if h_anchor_ref is not None else hidden_states
-        active_tokens = self._resolve_anchor_mask(current, anchor_mask=anchor_mask)
+        active_tokens, stored_scores = self._active_tokens(
+            current, anchor_mask, anchor_score_cache, use_cache=use_cache
+        )
         active_anchor_rate = active_tokens.float().mean()
 
         max_loops = max(1, self.config.max_loops)
@@ -156,4 +191,5 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
             early_exit_rate=early_exit_rate,
             active_anchor_rate=active_anchor_rate,
             verifier_loss=verifier_loss,
+            anchor_scores=stored_scores,
         )

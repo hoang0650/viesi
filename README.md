@@ -112,7 +112,35 @@ The `export/viesi-hf` directory will contain `config.json`, the weights file (`m
 
 ---
 
-## 5. Working guidelines for programming agents (Codex, Grokbot, ...)
+## 5. Runtime notes (0.3.1)
+
+Version **0.3.1** keeps the 0.3.0 hybrid (SSM every block, sliding-window MLA every `attention_interval`, MoD+MoE, recurrent depth) and changes how it runs:
+
+- The SSM recurrence is a chunked parallel scan. Set `VIESI_SSM_SEQUENTIAL=1` to use the original token loop. On CUDA, if `mamba-ssm` or `flash-linear-attention` is installed, `VIESI_SSM_BACKEND=auto` uses a fused kernel only after it matches the PyTorch scan.
+- `model(..., use_cache=True)` returns a `ViesiCache` (SSM state, windowed MLA latents, MoD and anchor scores). The next call can pass only the new tokens. `ViesiClient.generate` uses that cache, so each new token does not re-run the prefix.
+- Cached logits match a full forward when every token is kept by MoD (`mod_keep_ratio=1`) and every token is an anchor (`anchor_trigger_rate_target=1`). Global top-k routing depends on future scores, so a sparse keep-ratio does not replay the past exactly.
+- Attention uses `F.scaled_dot_product_attention` on the sliding window, not a dense `T×T` mask.
+- Eval-mode BitLinear quantizes weights once and packs ternary values 4-per-byte. Training still uses the straight-through estimator. Triton is optional and not required for CPU.
+- `FastSSMBlock` is the optional Mamba-2 block (kernel when `mamba-ssm` and CUDA are present, otherwise a depthwise conv). It is not the backbone scan.
+
+Install and import:
+
+```bash
+pip install -e .
+```
+
+```python
+import torch
+import viesi
+
+client = viesi.ViesiClient.from_preset("balanced", configs_dir="configs")
+prompt_ids = torch.randint(0, client.model.config.vocab_size, (1, 16))
+out = client.generate(prompt_ids, max_new_tokens=8)
+```
+
+Do not treat this README as a speed claim. Long-context latency, throughput, and GPU memory versus a same-size Transformer have to be measured on the target GPU (see `src/benchmark.py` and the attached bench script). A CPU micro-benchmark only checks the scan and a small model.
+
+## 6. Working guidelines for programming agents (Codex, Grokbot, ...)
 
 1. **Pre-fix check:** Review the directory structure, YAML configuration, and relevant tests before modifying the source code.
 2. **Maintain shape & contract:** All model blocks must preserve the dimensions `[batch, seq_len, hidden_dim]` for hidden tensors and return all required telemetry/loss fields.

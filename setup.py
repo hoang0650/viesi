@@ -1,8 +1,3 @@
-from setuptools import find_packages, setup
+from setuptools import setup
 
-setup(
-    name="viesi",
-    version="0.3.1",
-    packages=find_packages(include=["src*", "viesi*"]),
-    python_requires=">=3.10",
-)
+setup()
