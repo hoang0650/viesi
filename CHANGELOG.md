@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3
+
+- PyTorch SSD reference matches `mamba_chunk_scan_combined`: `dA = exp(dt * A)` and the input term is `dt * x * B`, with the same dt softplus/bias clamp and `D` skip. 0.3.2 dropped `dt` on the input, so the CUDA self-check failed (max error 3.72 versus 0.0085 once `dt` is included) and `mamba_ssm` was never selected.
+- Chunked prefill with an existing conv state uses a multi-token conv (`causal_conv1d_fn` with `initial_states`, or a concat of that state). The single-token `causal_conv1d_update` is only for length-1 decode. SSM state is carried with `initial_states` / `return_final_states`.
+- Decode is one step: `causal_conv1d_update` + `selective_state_update` when those kernels are available, otherwise a pure-PyTorch step. The non-kernel prefill path is a vectorized chunked SSD scan.
+- `decode_one_token` / `compile_decode` call that length-1 path (static token shape).
+- README install line is `viesi==0.3.3` and `viesi[fast]`. 0.3.3 GPU benchmark numbers are not in this release.
+
 ## 0.3.2
 
 - Fast inference config `configs/fast.yaml` and the same-size benchmark variant `configs/fast_e1.yaml` (about 139M). MoD, MoE, recurrent depth, the verifier, and BitLinear activation quantization are off. The mixer is a Mamba-2 SSD block.

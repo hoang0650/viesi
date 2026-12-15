@@ -5,7 +5,14 @@ from __future__ import annotations
 import torch
 import pytest
 
-from viesi.model.mamba2_block import active_ssm_backend, pytorch_ssd, reset_ssm_backend_cache
+from viesi.model.mamba2_block import (
+    _causal_conv,
+    _negative_A,
+    active_ssm_backend,
+    pytorch_ssd,
+    pytorch_ssd_sequential,
+    reset_ssm_backend_cache,
+)
 from viesi.model.viesi_model import ViesiConfig, ViesiModel
 
 
@@ -82,6 +89,62 @@ def test_pytorch_ssd_does_not_require_full_state_tensor() -> None:
     assert state.shape == (2, 2, 4, 3)
     y2, _ = pytorch_ssd(x[:, 3:], dt[:, 3:], A, B[:, 3:], C[:, 3:], D, state=pytorch_ssd(x[:, :3], dt[:, :3], A, B[:, :3], C[:, :3], D, None)[1])
     assert torch.allclose(y2, y[:, 3:], rtol=1e-5, atol=1e-5)
+
+
+def test_chunked_ssd_matches_sequential_reference() -> None:
+    torch.manual_seed(3)
+    for length in (7, 20, 70):
+        x = torch.randn(2, length, 2, 4)
+        dt = torch.rand(2, length, 2) + 0.05
+        A = torch.tensor([0.5, 1.5])
+        B = torch.randn(2, length, 3)
+        C = torch.randn(2, length, 3)
+        D = torch.ones(2)
+        seq_y, seq_h = pytorch_ssd_sequential(x, dt, A, B, C, D, None)
+        chk_y, chk_h = pytorch_ssd(x, dt, A, B, C, D, None, chunk_size=16)
+        assert torch.allclose(chk_y, seq_y, rtol=1e-4, atol=1e-4), length
+        assert torch.allclose(chk_h, seq_h, rtol=1e-4, atol=1e-4), length
+
+
+def test_conv_state_continuity() -> None:
+    torch.manual_seed(4)
+    batch, length, dim, width = 2, 12, 8, 4
+    x = torch.randn(batch, length, dim)
+    weight = torch.randn(dim, 1, width)
+    bias = torch.randn(dim)
+    full, _state = _causal_conv(x, weight, bias, None, width)
+    left, state = _causal_conv(x[:, :5], weight, bias, None, width)
+    right, _state = _causal_conv(x[:, 5:], weight, bias, state, width)
+    assert torch.allclose(torch.cat((left, right), dim=1), full, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for fused SSM check")
+def test_reference_matches_mamba_chunk_scan() -> None:
+    try:
+        from mamba_ssm.ops.triton.ssd_combined import mamba_chunk_scan_combined
+    except Exception:
+        pytest.skip("mamba_ssm is not installed")
+    torch.manual_seed(5)
+    x = torch.randn(2, 16, 2, 4, device="cuda")
+    dt = torch.rand(2, 16, 2, device="cuda") + 0.1
+    A = torch.tensor([0.8, 1.2], device="cuda")
+    B = torch.randn(2, 16, 4, device="cuda")
+    C = torch.randn(2, 16, 4, device="cuda")
+    D = torch.ones(2, device="cuda")
+    ref, _ = pytorch_ssd_sequential(x, dt, A, B, C, D, None)
+    out = mamba_chunk_scan_combined(
+        x,
+        dt,
+        _negative_A(A),
+        B.unsqueeze(2),
+        C.unsqueeze(2),
+        chunk_size=64,
+        D=D,
+        dt_softplus=False,
+        return_final_states=False,
+    )
+    y = out[0] if isinstance(out, tuple) else out
+    assert torch.allclose(y, ref, rtol=1e-2, atol=1e-2)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required for fused SSM check")
