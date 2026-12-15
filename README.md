@@ -27,7 +27,8 @@ viesi/
 │   └── fair_bench.py
 ├── docs/
 │   └── benchmarks/
-│       └── v033_speed_memory.png
+│       ├── v033_speed_memory.png
+│       └── v034_speed_memory.png
 ├── configs/
 │   ├── balanced.yaml
 │   ├── fast.yaml
@@ -170,7 +171,7 @@ out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
 
 Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
 
-`benchmarks/fair_bench.py` is the measurement script. The numbers in the next section are from the RTX 4090 run of PyPI `viesi==0.3.3` (`fast_e1`). **0.3.4 has not been benchmarked.**
+`benchmarks/fair_bench.py` is the measurement script. The headline numbers below are the RTX 4090 run of VIESI 0.3.4 (`fast_e1` and `fast_e2`). The 0.3.3 tables are kept underneath. **0.3.5 is released and its benchmark is pending; a slowdown is under investigation. There are no 0.3.5 speed numbers here.**
 
 ### Long-context memory (`fast_e1`)
 
@@ -181,9 +182,9 @@ Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, 
 - `prefill` uses chunks of 4096. A prompt no longer than one chunk is a single forward. Only the last chunk builds logits, and only `num_logits_to_keep` positions (1 in `generate`).
 - Mixture-of-Depths, Mixture-of-Experts, and recurrent depth are off, so there is no score history or carry that grows with the prompt.
 
-A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. It does not measure tokens per second, and this release has no 24 GB run at those lengths.
+A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. The 0.3.4 RTX 4090 run measured those lengths; see the benchmark section.
 
-The design target for 0.3.4 is parity or better than a same-size Transformer at 512–8K, and at least a 10× speed advantage at 256K–1M for both prefill and decode. That target is not a measured result. 0.3.5 does not add a new measurement.
+The design target was parity or better at 512–8K and at least 10× at 256K–1M for both prefill and decode. The 0.3.4 measurement is in the next section: prefill is still slower through 8K, and the 10× prefill ratio starts at 512K. Decode does not hit 10×. 0.3.5 has no measurement yet.
 
 ## 5b. Decode fixes and optional verification (0.3.5)
 
@@ -199,7 +200,117 @@ Verifiable depth is off unless `recurrent_depth.enable_verifiable_depth` is true
 
 `fast_e2` still uses SSM state 32. That choice may not be faster than state 64 on an RTX 4090.
 
-## 6. Benchmarks (0.3.3, RTX 4090)
+## 6. Benchmarks (0.3.4, RTX 4090)
+
+VIESI 0.3.4 `fast_e1` and `fast_e2` versus a same-size Llama and a GPT-2-style Transformer, one RTX 4090, bf16, random weights, last-token logits, 512 through 1M tokens. Speed ratio is the faster Transformer's p50 divided by VIESI's p50. VIESI prefill is the median of three processes. Transformers are one process. **0.3.5 has no benchmark in this section.**
+
+![Prefill speed ratio, prefill memory, and decode throughput for VIESI 0.3.4 versus Llama and a GPT-2-style Transformer, with 0.3.3 marked for reference](docs/benchmarks/v034_speed_memory.png)
+
+### Verdict
+
+Shipped `fast_e1` prefill is slower than the faster Transformer at 512 (2.91×), 2K (2.07×), and 8K (1.61×), and slower than 0.3.3 at those lengths (39.1 / 27.7 / 56.7 ms versus 19.2 / 18.8 / 43.5 ms). It is faster from 32K (1.29×), 2.01× at 64K, 3.06× at 128K, and 6.40× at 256K. It reaches at least 10× only from 512K (12.57×) and is 25.45× at 1M, where GPT-2 OOMs. `fast_e2` is the same shape: 2.04× / 2.00× / 1.52× slower through 8K, then 1.32×, 2.09×, 3.49×, 6.36×, 12.44×, and 25.12×.
+
+Prefill peak for `fast_e1` stays between 291 MB and 380 MB. At 1M that is 380 MB versus Llama 18,979 MB (0.02×). `fast_e2` is 286–374 MB.
+
+Shipped decode (the faster of eager and `reduce-overhead` compile, median of three processes at 4K–128K) is 3.82× slower than the best Transformer at 4K batch 1 (68.5 tok/s versus 261.7). It is still slower at 4K batch 8 (4.50×) and at 32K batch 1 (1.60×). It is faster at 32K batch 8 (1.53×) and at 128K batch 1 (1.18×). From 128K batch 8 through 1M batch 8, only VIESI runs.
+
+The "patched" columns are one process of `fast_e1` with a `dt_bias` change so `selective_state_update` runs. They are not the shipped median. At 4K batch 1 that run is 37.1 tok/s eager and 0.1 tok/s compiled (7.05× slower than the Transformer, against 3.82× for the shipped median). At 4K batch 8 it is 4.64× slower (shipped 4.50×). At 32K batch 1 it is 1.93× slower (shipped 1.60×). At 32K batch 8 it is 1.33× faster (shipped 1.53×). At 128K batch 1 it is 56.1 / 53.3 tok/s (1.26×). `fast_e2` patched, and patched decode past 128K, were not measured.
+
+### Prefill (batch 1), p50 ms
+
+| Context | Llama | GPT-2 | fast_e1 | fast_e2 | e1 vs best | e2 vs best | 0.3.3 ms | 0.3.3 vs Llama |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 512 | 13.5 | 13.4 | 39.1 | 27.5 | 2.91× slower | 2.04× slower | 19.2 | 2.00× slower |
+| 2K | 13.4 | 17.7 | 27.7 | 26.8 | 2.07× slower | 2.00× slower | 18.8 | 1.96× slower |
+| 8K | 35.3 | 40.9 | 56.7 | 53.6 | 1.61× slower | 1.52× slower | 43.5 | 1.24× slower |
+| 32K | 293.5 | 296.6 | 228.1 | 221.6 | 1.29× faster | 1.32× faster | 195.8 | 1.49× faster |
+| 64K | 905.5 | 906.4 | 450.2 | 433.2 | 2.01× faster | 2.09× faster | 394.4 | 2.28× faster |
+| 128K | 3,080.7 | 3,076.7 | 1,004.1 | 881.8 | 3.06× faster | 3.49× faster | 787.4 | 3.89× faster |
+| 256K | 11,299.3 | 11,287.6 | 1,764.1 | 1,774.2 | 6.40× faster | 6.36× faster | | |
+| 512K | 44,039.2 | 44,090.0 | 3,503.1 | 3,539.6 | 12.57× faster | 12.44× faster | | |
+| 1M | 177,993.7 | OOM | 6,994.9 | 7,087.0 | 25.45× faster | 25.12× faster | | |
+
+### Prefill peak memory (MB)
+
+GPT-2 includes a learned position table of 1,048,832 × 768 in bf16 (1.5 GB).
+
+| Context | Llama | GPT-2 | fast_e1 | fast_e2 | fast_e1 / Llama |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 285 | 1,849 | 291 | 286 | 1.02× |
+| 2K | 311 | 1,898 | 325 | 320 | 1.04× |
+| 8K | 421 | 2,096 | 373 | 366 | 0.89× |
+| 32K | 859 | 2,889 | 373 | 366 | 0.43× |
+| 64K | 1,444 | 3,945 | 373 | 367 | 0.26× |
+| 128K | 2,613 | 6,058 | 373 | 367 | 0.14× |
+| 256K | 4,951 | 10,285 | 374 | 368 | 0.08× |
+| 512K | 9,627 | 18,736 | 376 | 370 | 0.04× |
+| 1M | 18,979 | OOM | 380 | 374 | 0.02× |
+
+### Decode (tok/s, sum over the batch)
+
+Shipped rates are medians of 3 processes at 4K–128K and 1 process at 512K and 1M. "Best Transformer" is the fastest of Llama StaticCache compiled, Llama DynamicCache eager, GPT-2 static compiled, and GPT-2 HF eager.
+
+| Context | Batch | Best Transformer | e1 eager | e1 compiled | e2 eager | e2 compiled | e1 MB | Best shipped / best Transformer |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 4K | 1 | 261.7 (GPT-2 static compiled, 2,338 MB) | 48.9 | 68.5 | 52.5 | 64.4 | 372 | 3.82× slower |
+| 4K | 8 | 1950.6 (GPT-2 static compiled, 4,400 MB) | 273.4 | 433.5 | 296.3 | 431.5 | 1,063 | 4.50× slower |
+| 32K | 1 | 107.5 (GPT-2 HF eager, 4,905 MB) | 39.4 | 58.5 | 46.2 | 67.3 | 425 | 1.60× slower |
+| 32K | 8 | 323.3 (GPT-2 static compiled, 18,388 MB) | 302.1 | 485.2 | 398.8 | 496.2 | 1,124 | 1.53× faster |
+| 128K | 1 | 44.4 (GPT-2 HF eager, 16,426 MB) | 51.7 | 36.5 | 52.6 | 37.1 | 479 | 1.18× faster |
+| 128K | 8 | all OOM | 395.0 | 284.2 | 409.6 | 294.2 | 1,177 | only VIESI |
+| 512K | 1 | all OOM | 37.7 | 28.5 | 53.1 | 37.9 | 481 | only VIESI |
+| 512K | 8 | all OOM | 295.2 | 285.9 | 408.7 | 291.4 | 1,201 | only VIESI |
+| 1M | 1 | all OOM | 52.1 | 37.7 | 53.7 | 37.5 | 485 | only VIESI |
+| 1M | 8 | all OOM | 408.7 | 284.2 | 293.6 | 217.9 | 1,232 | only VIESI |
+
+Supplementary one-process `fast_e1` patched `dt_bias` run (eager / compiled). `fast_e2` patched was not measured. Past 128K the patched run was not measured.
+
+| Context | Batch | Patched eager | Patched compiled | Best patched / best Transformer |
+|---:|---:|---:|---:|---:|
+| 4K | 1 | 37.1 | 0.1 | 7.05× slower |
+| 4K | 8 | 315.2 | 420.2 | 4.64× slower |
+| 32K | 1 | 55.8 | 53.9 | 1.93× slower |
+| 32K | 8 | 428.9 | 417.6 | 1.33× faster |
+| 128K | 1 | 56.1 | 53.3 | 1.26× faster |
+| 128K | 8 | 440.4 | 421.7 | only VIESI |
+
+### Cost per 1M tokens ($0.89/h)
+
+Decode rows are the best shipped VIESI rate. The patched decode costs from the same table are in parentheses and are not the shipped figure.
+
+| Workload | Cheapest Transformer | fast_e1 | fast_e2 | Best VIESI / cheapest Transformer |
+|---|---:|---:|---:|---:|
+| Prefill 512 | $0.0065 | $0.0189 | $0.0133 | 2.04× |
+| Prefill 2K | $0.0016 | $0.0033 | $0.0032 | 2.00× |
+| Prefill 8K | $0.0011 | $0.0017 | $0.0016 | 1.52× |
+| Prefill 32K | $0.0022 | $0.0017 | $0.0017 | 0.76× |
+| Prefill 64K | $0.0034 | $0.0017 | $0.0016 | 0.48× |
+| Prefill 128K | $0.0058 | $0.0019 | $0.0017 | 0.29× |
+| Prefill 256K | $0.0106 | $0.0017 | $0.0017 | 0.16× |
+| Prefill 512K | $0.0208 | $0.0017 | $0.0017 | 0.08× |
+| Prefill 1M | $0.0420 | $0.0016 | $0.0017 | 0.04× |
+| Decode 4K batch 1 (patched $6.660) | $0.945 | $3.610 | | 3.82× |
+| Decode 4K batch 8 (patched $0.588) | $0.127 | $0.570 | | 4.50× |
+| Decode 32K batch 1 (patched $4.431) | $2.299 | $3.675 | | 1.60× |
+| Decode 32K batch 8 (patched $0.576) | $0.765 | $0.498 | | 0.65× |
+| Decode 128K batch 1 (patched $4.408) | $5.566 | $4.701 | | 0.84× |
+| Decode 128K batch 8 (patched $0.561) | OOM | $0.604 | | only VIESI |
+| Decode 512K batch 1 | OOM | $4.657 | | only VIESI |
+| Decode 512K batch 8 | OOM | $0.605 | | only VIESI |
+| Decode 1M batch 1 | OOM | $4.605 | | only VIESI |
+| Decode 1M batch 8 | OOM | $0.605 | | only VIESI |
+
+### Methodology and caveats
+
+- Speed and memory only. Weights are random. There is no quality comparison.
+- VIESI prefill is the median of the p50s of 3 processes. Transformers are 1 process (20 runs at or below 8K, 10 at 32K, 5 from 64K through 512K or fewer when a call exceeds 60 s, 1 at 1M). Shipped decode is the median of 3 processes at 4K–128K and 1 process at 512K and 1M.
+- This pod is slower than the 0.3.3 pod at short context. Llama prefill at 512 is 13.5 ms here and 9.6 ms on the 0.3.3 pod; at 2K it is 13.4 ms versus 9.6 ms. From 8K to 128K the two Llama runs are 35.3 vs 35.0, 293.5 vs 292.3, 905.5 vs 900.9, and 3,080.7 vs 3,063.1 ms.
+- GPT-2 includes the 1,048,832 × 768 position table (1.5 GB of the GPT-2 memory figures).
+- The patched `dt_bias` decode is one process, not the three-process shipped median.
+- 0.3.5 is the current release. Its benchmark has not been run. A slowdown is under investigation. Do not read any 0.3.5 speed into this section.
+
+<details>
+<summary>0.3.3 benchmark (earlier RTX 4090 pod)</summary>
 
 VIESI 0.3.3 (`fast_e1`, 138,852,768 parameters) versus a same-size Llama (137,847,552 parameters) and a GPT-2-style Transformer (137,983,488 parameters, plus a learned position table). bf16, random weights, last-token logits. Prefill is the median of three processes. Decode throughput is the sum over the batch.
 
@@ -275,9 +386,11 @@ Llama at those points, for context: static compiled 247.7 / 1914.0 (4K), 41.6 / 
 - GPT-2 is an HF `GPT2LMHeadModel` (sdpa) with an enlarged position table, 131,328 × 768 (100,859,904 parameters, about 192 MB of the GPT-2 memory figures). It was built at 1,024 positions and then the table was swapped in, because the stock mask buffer is about 17 GB per layer at 128K.
 - GPT-2 ran on a second pod. Llama prefill on that pod matches the first pod within 1% from 8K to 128K, and is about 40% slower at 512 and 2K, so the GPT-2 short-context numbers are, if anything, pessimistic. The VIESI re-run on that second pod is not used here.
 
+</details>
+
 ## 7. 0.3.3 issues addressed in 0.3.4
 
-The 0.3.3 RTX 4090 run left five bugs. 0.3.4 changes the code as follows. None of these have a new speed measurement.
+The 0.3.3 RTX 4090 run left five bugs. 0.3.4 changes the code as follows. The 0.3.4 speed tables are in the benchmark section. The only direct check of the `dt_bias` step kernel is the one-process "patched" column there.
 
 1. **Single-step kernel layout.** `selective_state_update` is called the way `Mamba2.step` calls it: `x` is `(B, nheads, headdim)`, `dt` is expanded to `(B, nheads, headdim)`, `A` to `(nheads, headdim, d_state)`, `B` and `C` to `(B, ngroups, d_state)`, and `D` to `(nheads, headdim)`. A failure warns once. `VIESI_SSM_STRICT=1` raises. A CUDA test checks that the kernel path is taken when `mamba_ssm` is installed.
 2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead")`. A CUDA test checks that compiled and eager decode logits match.
