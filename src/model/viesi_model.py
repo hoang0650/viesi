@@ -61,7 +61,7 @@ class ViesiConfig:
     use_mod: bool = True
     use_moe: bool = True
     quantize_activations: bool = True
-    prefill_chunk_size: int = 4096
+    prefill_chunk_size: int = 8192
     static_kv_cache: bool = False
 
     def __post_init__(self) -> None:
@@ -158,7 +158,7 @@ class ViesiConfig:
             use_mod=use_mod,
             use_moe=use_moe,
             quantize_activations=quantize_activations,
-            prefill_chunk_size=int(m.get("prefill_chunk_size", 4096)),
+            prefill_chunk_size=int(m.get("prefill_chunk_size", m.get("chunk_size", 8192))),
             static_kv_cache=bool(m.get("static_kv_cache", str(m.get("ssm_impl", "diagonal")) == "mamba2")),
         )
 
@@ -287,6 +287,8 @@ class ViesiModel(nn.Module):
         """
         size = self.config.prefill_chunk_size if chunk_size is None else chunk_size
         length = input_ids.shape[1]
+        if length == 0:
+            raise ValueError('prefill requires at least one token')
         if size is None or size <= 0 or length <= size:
             return self.forward(
                 input_ids,
@@ -296,6 +298,7 @@ class ViesiModel(nn.Module):
                 num_logits_to_keep=num_logits_to_keep,
             )
         out: Optional[ViesiOutput] = None
+        fresh = cache is None
         for start in range(0, length, size):
             end = min(start + size, length)
             last = end == length
@@ -305,6 +308,7 @@ class ViesiModel(nn.Module):
                 cache=cache,
                 use_cache=True,
                 num_logits_to_keep=num_logits_to_keep if last else 0,
+                _prefill_start=start if fresh else None,
             )
             cache = out.cache
         assert out is not None
@@ -323,6 +327,8 @@ class ViesiModel(nn.Module):
         cache: Optional[ViesiCache] = None,
         use_cache: bool = False,
         num_logits_to_keep: Optional[int] = None,
+        *,
+        _prefill_start: Optional[int] = None,
     ) -> ViesiOutput:
         if input_ids.ndim != 2:
             raise ValueError(f"Expected input_ids [B, T], got {tuple(input_ids.shape)}")
@@ -350,7 +356,8 @@ class ViesiModel(nn.Module):
                 h = checkpoint(layer["hybrid"], h, use_reentrant=False)
                 mm_out = layer["mod_moe"](h)
             elif use_cache:
-                h, present_h = layer["hybrid"](h, cache=past_h, use_cache=True)
+                h, present_h = layer["hybrid"](h, cache=past_h, use_cache=True,
+                                                 prefill_start=_prefill_start)
                 mm_out = layer["mod_moe"](h, score_cache=past_s, use_cache=True)
                 hybrid_slots[i] = present_h
                 score_slots[i] = mm_out.mod_scores
@@ -390,12 +397,13 @@ class ViesiModel(nn.Module):
             verifier_loss = depth_out.verifier_loss
             anchor_scores = depth_out.anchor_scores
 
-        h_norm = self.final_norm(h)
+        h_logits = h
         if labels is None and num_logits_to_keep is not None and num_logits_to_keep <= 0:
-            logits = h_norm.new_empty(h_norm.shape[0], 0, self.config.vocab_size)
+            logits = h_logits.new_empty(h_logits.shape[0], 0, self.config.vocab_size)
         else:
             if labels is None and num_logits_to_keep is not None and num_logits_to_keep > 0:
-                h_norm = h_norm[:, -num_logits_to_keep :]
+                h_logits = h_logits[:, -num_logits_to_keep :]
+            h_norm = self.final_norm(h_logits)
             if self.lm_head is not None:
                 logits = self.lm_head(h_norm)
             else:
@@ -464,13 +472,24 @@ def mark_cache_static(cache: Optional[ViesiCache]) -> None:
             for part in obj:
                 visit(part)
             return
-        for name in ("latent", "scratch", "valid_pos", "cache_pos", "attn_mask"):
+        for name in ("k", "v", "slots", "cache_pos", "cache_seqlens"):
             tensor = getattr(obj, name, None)
             if torch.is_tensor(tensor):
                 mark_static_address(tensor)
 
-    for item in cache.hybrid:
+    for item in (cache.hybrid, cache.mod_scores, cache.anchor_scores):
         visit(item)
+
+
+def compile_decode_step(step, *, preserve_bf16_rounding: bool = False):
+    """Compile one full decode graph and keep eager bf16 cast boundaries on CUDA."""
+    if preserve_bf16_rounding:
+        from torch._inductor import list_mode_options, list_options
+
+        if "emulate_precision_casts" in list_options():
+            options = dict(list_mode_options("reduce-overhead"), emulate_precision_casts=True)
+            return torch.compile(step, options=options, fullgraph=True)
+    return torch.compile(step, mode="reduce-overhead", fullgraph=True)
 
 
 class ViesiClient:
@@ -596,7 +615,10 @@ class ViesiClient:
         exits: List[torch.Tensor] = []
         step = self.model.decode_one_token
         if compile_decode and use_cache:
-            step = torch.compile(step, mode="reduce-overhead")
+            step = compile_decode_step(
+                step, preserve_bf16_rounding=self.device.type == "cuda"
+                and self.model.token_embedding.weight.dtype == torch.bfloat16,
+            )
         with torch.inference_mode():
             if use_cache:
                 out = self.model.prefill(

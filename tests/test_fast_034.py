@@ -8,8 +8,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from viesi.model import mamba2_block
 from viesi.model.mamba2_block import (
-    STEP_KERNEL_HITS,
     _causal_conv,
     _expand_mamba2_step_args,
     _note_step_failure,
@@ -56,12 +56,10 @@ def _cache_tensors(cache) -> list[torch.Tensor]:
             for part in obj:
                 visit(part)
             return
-        latent = getattr(obj, "latent", None)
-        scratch = getattr(obj, "scratch", None)
-        if torch.is_tensor(latent):
-            found.append(latent)
-        if torch.is_tensor(scratch):
-            found.append(scratch)
+        for name in ("k", "v", "slots", "cache_pos", "cache_seqlens"):
+            tensor = getattr(obj, name, None)
+            if torch.is_tensor(tensor):
+                found.append(tensor)
 
     for item in cache.hybrid:
         visit(item)
@@ -154,7 +152,7 @@ def test_long_prefill_cache_stays_bounded() -> None:
     for tensor in long_tensors:
         assert 256 not in tensor.shape
     rings = [item for item in long.cache.hybrid if hasattr(item, "length")]
-    assert rings and all(ring.length <= 8 and ring.latent.shape[1] == 8 for ring in rings)
+    assert rings and all(ring.length <= 8 and ring.k.shape[2] == 8 and ring.v.shape[2] == 8 for ring in rings)
     token = torch.zeros(1, 1, dtype=torch.long)
     with torch.inference_mode():
         stepped = model.decode_one_token(token, long.cache)
@@ -174,7 +172,7 @@ def test_fast_e2_stays_near_fast_e1_params() -> None:
     assert e2.config.ssm_d_state == 32
     assert e2.config.static_kv_cache is True
     assert e2.config.sliding_window == 512
-    assert e2.config.prefill_chunk_size == 4096
+    assert e2.config.prefill_chunk_size == 8192
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
@@ -201,7 +199,7 @@ def test_kernel_step_matches_pytorch_and_is_used() -> None:
     reset_ssm_backend_cache()
     y_k, h_k = _mamba_step(x, dt, _negative_A(A), B, C, D, state.clone(), dt_bias=bias, dt_softplus=True)
     assert y_k is not None
-    assert STEP_KERNEL_HITS > 0
+    assert mamba2_block.STEP_KERNEL_HITS > 0
     assert torch.allclose(y_k, y_ref, rtol=1e-2, atol=1e-2)
     assert torch.allclose(h_k, h_ref, rtol=1e-2, atol=1e-2)
 
@@ -211,6 +209,7 @@ def test_compiled_decode_recompiles_once() -> None:
     import torch._dynamo as dynamo
 
     dynamo.reset()
+    dynamo.utils.counters.clear()
     torch.manual_seed(0)
     model = _tiny().cuda().eval()
     ids = torch.randint(0, 40, (1, 6), device="cuda")
@@ -219,13 +218,22 @@ def test_compiled_decode_recompiles_once() -> None:
         from viesi.model.viesi_model import mark_cache_static
 
         mark_cache_static(pre.cache)
-        compiled = torch.compile(model.decode_one_token, mode="reduce-overhead", fullgraph=True)
+        graphs = []
+        options = torch._inductor.list_mode_options("reduce-overhead")
+
+        def count_decode_graph(graph, inputs):
+            # Inductor can compile helper graphs during the first invocation.
+            # Count only graphs Dynamo sends for this decode entrypoint.
+            graphs.append(graph)
+            return torch._inductor.compile(graph, inputs, options=options)
+
+        compiled = torch.compile(model.decode_one_token, backend=count_decode_graph, fullgraph=True)
         token = torch.argmax(pre.logits[:, -1, :], dim=-1, keepdim=True)
         for _ in range(4):
             out = compiled(token, pre.cache)
             token = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
-    frames = dynamo.utils.counters["frames"]["ok"]
-    assert frames == 1
+    assert len(graphs) == 1
+    assert sum(dynamo.utils.counters["graph_break"].values()) == 0
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
@@ -240,7 +248,7 @@ def test_decode_uses_selective_state_update() -> None:
     with torch.inference_mode():
         out = model.prefill(ids, num_logits_to_keep=1)
         model.decode_one_token(ids[:, :1], out.cache)
-    assert STEP_KERNEL_HITS > 0
+    assert mamba2_block.STEP_KERNEL_HITS > 0
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")

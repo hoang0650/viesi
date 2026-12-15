@@ -132,6 +132,10 @@ def _ssm_step_op():
     return ssm_step
 
 
+# Register once outside Dynamo; first use can otherwise be a compiled decode.
+_ssm_step_op()
+
+
 def _prepare_dt(
     dt: torch.Tensor,
     dt_bias: Optional[torch.Tensor] = None,
@@ -286,6 +290,7 @@ def _mamba_ssd(
     C: torch.Tensor,
     D: torch.Tensor,
     state: Optional[torch.Tensor],
+    z: Optional[torch.Tensor] = None,
 ) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
     """``dt`` is already bias/softplus/clamped. ``A_neg`` is already negative."""
     if not x.is_cuda:
@@ -303,7 +308,7 @@ def _mamba_ssd(
             C.unsqueeze(2) if C.ndim == 3 else C,
             chunk_size=64,
             D=D,
-            z=None,
+            z=z,
             dt_bias=None,
             dt_softplus=False,
             initial_states=state,
@@ -340,7 +345,7 @@ def _mamba_step(
         dt_k, A_k, B_k, C_k, D_k, dt_bias_k = _expand_mamba2_step_args(
             x, dt, A_neg, B, C, D, state.shape[-1], dt_bias
         )
-        op = _ssm_step_op() if dt_softplus else None
+        op = _SSM_STEP if dt_softplus else None
         if op is not None:
             y = op(state, x, dt_k, A_k, B_k, C_k, D_k, dt_bias_k)
         else:
@@ -469,69 +474,6 @@ def ssd_scan(
     return pytorch_ssd(x, prepared, A, B, C, D, state)
 
 
-class AttnRing:
-    """Fixed ``(batch, window, latent)`` KV ring. ``length`` is a host counter, not a GPU read.
-
-    The buffer and a scratch tensor are allocated once. Appends copy into that
-    storage, including when the window is full, so decode does not allocate.
-    """
-
-    def __init__(self, latent: torch.Tensor, length: int = 0, scratch: Optional[torch.Tensor] = None) -> None:
-        self.latent = latent
-        self.length = length
-        self.scratch = scratch
-
-    @classmethod
-    def allocate(cls, batch: int, window: int, latent_dim: int, device, dtype) -> "AttnRing":
-        latent = torch.zeros(batch, window, latent_dim, device=device, dtype=dtype)
-        ring = cls(latent, 0, torch.empty_like(latent))
-        ring.valid_pos = torch.full((window,), -1, device=device, dtype=torch.long)
-        ring.cache_pos = torch.zeros((1,), device=device, dtype=torch.long)
-        ring.attn_mask = torch.zeros(1, 1, 1, window, device=device, dtype=dtype)
-        return ring
-
-    def repack_tail(self, ordered: torch.Tensor, end_pos: int) -> None:
-        """Store the last ``window`` time-ordered latents in circular slots."""
-        window = self.latent.shape[1]
-        tail = ordered if ordered.shape[1] <= window else ordered[:, -window:]
-        count = tail.shape[1]
-        start = int(end_pos) - count
-        positions = torch.arange(start, int(end_pos), device=tail.device, dtype=torch.long)
-        slots = positions.remainder(window)
-        self.latent.zero_()
-        self.valid_pos.fill_(-1)
-        if count:
-            self.latent.index_copy_(1, slots, tail)
-            self.valid_pos.index_copy_(0, slots, positions)
-        self.cache_pos.fill_(int(end_pos))
-        self.length = count
-
-    def valid(self) -> torch.Tensor:
-        if self.length <= 0:
-            return self.latent[:, :0]
-        return self.latent[:, : self.length]
-
-    def append(self, new: torch.Tensor) -> None:
-        window = self.latent.shape[1]
-        step = new.shape[1]
-        if self.scratch is None:
-            self.scratch = torch.empty_like(self.latent)
-        if step >= window:
-            self.latent.copy_(new[:, -window:])
-            self.length = window
-            return
-        if self.length + step <= window:
-            self.latent[:, self.length : self.length + step].copy_(new)
-            self.length += step
-            return
-        keep = window - step
-        if keep > 0:
-            self.scratch[:, :keep].copy_(self.latent[:, self.length - keep : self.length])
-            self.latent[:, :keep].copy_(self.scratch[:, :keep])
-        self.latent[:, keep : keep + step].copy_(new)
-        self.length = window
-
-
 _FUSED_NORM_OK = True
 FUSED_NORM_HITS = 0
 
@@ -553,11 +495,33 @@ def fused_rms_norm(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
     return _fused_rms_norm_cuda(x, norm)
 
 
+def _rms_norm_inference(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    from mamba_ssm.ops.triton.layer_norm import rms_norm_fn
+
+    return rms_norm_fn(x, weight, None, eps=eps)
+
+
+if hasattr(torch.library, "custom_op"):
+    _compiled_rms_norm = torch.library.custom_op(
+        "viesi::rms_norm_inference", _rms_norm_inference, mutates_args=(), device_types="cuda",
+    )
+
+    @_compiled_rms_norm.register_fake
+    def _rms_norm_inference_fake(x, weight, eps):
+        return torch.empty_like(x, memory_format=torch.contiguous_format)
+else:
+    _compiled_rms_norm = None
+
+
 def _fused_rms_norm_cuda(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
     global _FUSED_NORM_OK, FUSED_NORM_HITS
     if not _FUSED_NORM_OK:
         return norm(x)
     eps = rms_norm_eps(norm, x)
+    if x.is_cuda and torch.compiler.is_compiling():
+        if _compiled_rms_norm is not None:
+            return _compiled_rms_norm(x, norm.weight, eps)
+        return norm(x)
     try:
         from mamba_ssm.ops.triton.layer_norm import rms_norm_fn
 
@@ -650,18 +614,25 @@ class Mamba2Block(nn.Module):
         x_c = F.silu(x_c)
         batch, length, _ = x_c.shape
         x_h = x_c.view(batch, length, self.nheads, self.headdim)
-        y, new_ssm = ssd_scan(
-            x_h,
-            dt,
-            self.A_log.float(),
-            B,
-            C,
-            self.D.float(),
-            ssm_state,
-            dt_bias=self.dt_bias,
-            dt_softplus=True,
-        )
-        y = y.reshape(batch, length, self.d_inner) * F.silu(z)
+        # VIESI 0.3.7 convolves x only, not B/C. Upstream split-conv-scan
+        # convolves and activates x/B/C together, which would change old weights'
+        # behavior. Fuse the gate into the combined scan instead.
+        fused = None
+        if (length > 1 and x.is_cuda and not self.training and
+                not torch.is_grad_enabled() and self.backend_name == "mamba_ssm"):
+            fused = _mamba_ssd(
+                x_h, _prepare_dt(dt.float(), self.dt_bias, True), _negative_A(self.A_log),
+                B, C, self.D.float(), ssm_state, z=z.reshape_as(x_h),
+            )
+        if fused is not None:
+            y, new_ssm = fused
+            y = y.reshape(batch, length, self.d_inner)
+        else:
+            y, new_ssm = ssd_scan(
+                x_h, dt, self.A_log.float(), B, C, self.D.float(), ssm_state,
+                dt_bias=self.dt_bias, dt_softplus=True,
+            )
+            y = y.reshape(batch, length, self.d_inner) * F.silu(z)
         out = x + self.out_proj(self.dropout(y))
         if not use_cache and state is None:
             return out

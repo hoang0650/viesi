@@ -1,7 +1,4 @@
-# VIESI Project Guidelines (v3)
-
-![The VISIT v3 architecture](src/assets/images/System_Architecture.png)
-*Figure 1: The VISIT v3 architecture, incorporating SSM/MLA, multi-bit-depth MoD/MoE, a verified inference loop, and post-quantum cryptographic (PQC) signing/authentication.*
+# VIESI 0.3.8
 
 ---
 
@@ -72,7 +69,7 @@ viesi/
 * **`long_context.yaml`:** Prioritize speed and memory for long contexts (`max_loops: 2`, more relaxed early exit threshold, `anchor_trigger_rate_target: 0.15`, `mod_keep_ratio: 0.60`).
 * **`reasoning.yaml`:** Increase the maximum number of iterations (`max_loops: 5`), tighter convergence threshold, `weight_bits: 4` and a higher anchor activation rate (`0.70`).
 * **`formal_verification.yaml`:** Tighten verification at every step (`max_loops: 6`, `verifier_loss_weight: 0.20`, `weight_bits: 8`, `latent_carry_over: false` to avoid state drift between separate problems).
-* **`fast.yaml` / `fast_e1.yaml`:** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M-parameter profile in the 0.3.6 benchmark (the weight count before the per-head `dt_bias` is 138,852,768). `static_kv_cache` is on and `prefill_chunk_size` is 4096.
+* **`fast.yaml` / `fast_e1.yaml`:** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M-parameter profile in the 0.3.6 benchmark (the weight count before the per-head `dt_bias` is 138,852,768). `static_kv_cache` is on and `prefill_chunk_size` is 8192.
 * **`fast_e2.yaml`:** Same layout as `fast_e1` with SSM state 32 instead of 64 (plus the `dt_bias` parameters). Both profiles are in the 0.3.6 benchmark. On that run `fast_e2` stays close to `fast_e1` and is not uniformly faster.
 * **`reasoning_verified.yaml`:** Turns on optional verifiable depth. The new heads are untrained and are not a verifier until you train them.
 
@@ -82,16 +79,16 @@ viesi/
 
 ### Step 1: Environment setup
 
-Package version **0.3.7**:
+Package version **0.3.8**:
 
 ```bash
-pip install viesi==0.3.7
+pip install viesi==0.3.8
 ```
 
 The base install is PyTorch and PyYAML only, so CPU tests do not need CUDA kernels. On Linux with CUDA, the optional extra pulls in `mamba-ssm`, `causal-conv1d`, `flash-linear-attention`, and `flash-attn`:
 
 ```bash
-pip install 'viesi[fast]==0.3.7'
+pip install 'viesi[fast]==0.3.8'
 ```
 
 For a checkout of this repo, `pip install -e .` or `pip install -e '.[fast]'` instead of the pinned release. `transformers` and `safetensors` are only needed for Hugging Face export (`pip install 'viesi[hf]'`). PQC signing falls back when `liboqs` is not installed.
@@ -160,13 +157,13 @@ model = client.model
 print(viesi.__version__, model.ssm_backend)
 
 prompt_ids = torch.randint(0, model.config.vocab_size, (1, 8192), device=client.device)
-prefill = model.prefill(prompt_ids, chunk_size=4096, num_logits_to_keep=1)
+prefill = model.prefill(prompt_ids, chunk_size=8192, num_logits_to_keep=1)
 print(tuple(prefill.logits.shape))  # (1, 1, vocab)
 
 out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
 ```
 
-`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. The 0.3.6 measurement of that path is in the benchmark section. On that run compiled decode at 4K batch 1 recompiled every step. 0.3.7 keeps the kernel hit counters out of the compiled graph. That change has not been re-measured on a GPU.
+`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead", fullgraph=True)` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. The 0.3.6 measurement of that path is in the benchmark section. On that run compiled decode at 4K batch 1 recompiled every step. 0.3.7 keeps the kernel hit counters out of the compiled graph. That change has not been re-measured on a GPU.
 
 Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
 
@@ -178,7 +175,7 @@ Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, 
 
 - 2 of 16 layers are sliding-window attention (every 8th layer). The KV cache is a static ring of 512 latent vectors (`latent_dim` 128), plus one scratch buffer of that same shape. It does not grow with the prompt.
 - The other 14 layers are Mamba-2. The conv state is width 3 and the SSM state is `(batch, heads, 64, 64)`. Neither depends on length.
-- `prefill` uses chunks of 4096. A prompt no longer than one chunk is a single forward. Only the last chunk builds logits, and only `num_logits_to_keep` positions (1 in `generate`).
+- `prefill` uses chunks of 8192 by default. A prompt no longer than one chunk is a single forward. Only the last chunk builds logits, and only `num_logits_to_keep` positions (1 in `generate`).
 - Mixture-of-Depths, Mixture-of-Experts, and recurrent depth are off, so there is no score history or carry that grows with the prompt.
 
 A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. The 0.3.6 RTX 4090 run measured those lengths; see the benchmark section.
@@ -189,7 +186,15 @@ The design target was parity or better at 512–8K and at least 10× at 256K–1
 
 `dt_bias` is a learned per-head vector. Decode passes it to `selective_state_update` expanded to `(nheads, headdim)` with `dt_softplus=True`, so the kernel applies the bias and softplus itself. A missing `dt_bias` in an old checkpoint is filled from the module default. The CUDA step is also registered as `viesi::ssm_step` so a compiler can treat the state update as one mutating op.
 
-The attention ring used by `fast_e1` always attends its fixed window. A `cache_pos` tensor of shape `(1,)` and a `valid_pos` buffer (initialised to -1) replace the Python length in the one-token path. Prompts no longer than `prefill_chunk_size` (4096 on `fast_e1`) are still one forward, and that first chunk still tries FlashAttention. Query and latent projections are one matrix. `generate` and `prefill` still default to one logit position.
+The static MLA ring stores projected K/V as fixed [B,H,W,D] tensors and updates one slot per token. FlashAttention uses a GPU int32 cache-length tensor and reads the cache without a decode mask; CPU and unsupported CUDA configurations use SDPA instead. For W=512 the window includes the current token and 511 earlier tokens. The cache bounds memory; it does not guarantee exact recall beyond its window.
+
+For the v0.3.8 CUDA acceptance run (with Linux-compatible FlashAttention/Mamba installed), use:
+
+```bash
+TORCH_LOGS=recompiles,graph_breaks python benchmarks/acceptance_038.py --require-300
+```
+
+This separately reports prefill latency at 512/2K/4K/8K and 4K batch-one decode with fullgraph compilation. The 300 tok/s target is an acceptance threshold, not a measured result. For CUDA numerical and graph regressions, use `TORCH_LOGS=recompiles,graph_breaks python -m pytest -q tests/test_038.py`.
 
 `mamba_split_conv1d_scan_combined` is not used. It convolves `x`, `B`, and `C` as one sequence; this block convolves `x` only, and switching would change the layer.
 
@@ -314,7 +319,7 @@ These three showed up while measuring 0.3.6. 0.3.7 changes the code for each of 
 The 0.3.3 run left five bugs. 0.3.4 changes the code as follows. Current speed and memory are the 0.3.6 benchmark section.
 
 1. **Single-step kernel layout.** `selective_state_update` is called the way `Mamba2.step` calls it: `x` is `(B, nheads, headdim)`, `dt` is expanded to `(B, nheads, headdim)`, `A` to `(nheads, headdim, d_state)`, `B` and `C` to `(B, ngroups, d_state)`, and `D` to `(nheads, headdim)`. A failure warns once. `VIESI_SSM_STRICT=1` raises. A CUDA test checks that the kernel path is taken when `mamba_ssm` is installed.
-2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead")`. A CUDA test checks that compiled and eager decode logits match.
+2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead", fullgraph=True)`. A CUDA test checks that compiled and eager decode logits match.
 3. **One conv per layer.** The fused causal conv is used when it succeeds. The PyTorch conv runs only as the fallback.
 4. **Flash attention with a KV prefix.** A chunk whose queries are the suffix of the keys uses `flash_attn_func` with a causal window, including chunks after the first. SDPA remains the fallback.
 5. **Test isolation.** An autouse fixture resets the process-global SSM backend cache, and the CPU backend test forces `VIESI_SSM_BACKEND=pytorch`.
@@ -327,3 +332,25 @@ The 0.3.3 run left five bugs. 0.3.4 changes the code as follows. Current speed a
 2. **Maintain shape & contract:** All model blocks must preserve the dimensions `[batch, seq_len, hidden_dim]` for hidden tensors and return all required telemetry/loss fields.
 3. **No hidden fallbacks:** When an external library (such as `safetensors` or `liboqs`) is missing, use an explicit fallback mechanism accompanied by a clear notification or label.
 4. **Verification before completion:** Run `python -m pytest` and test `train.py`, `infer.py`, `benchmark.py`, or `hf_export.py` after the update.
+
+### VIESI 0.3.8 vs HF Llama
+
+Run from the source checkout with VIESI and the optional HF dependencies installed:
+
+```bash
+python benchmarks/bench_v038.py --prefill-lengths 512 2048 8192 --decode-lengths 4096 --batches 1 --mode both --out bench_v038.json
+```
+
+The comparator verifies parameter counts within 2%, uses identical seeded synthetic inputs, requests last-token-only logits for both models and measures them one at a time. Prefill includes native cache creation. Llama decode requires HF StaticCache and does not silently switch to DynamicCache. Timed decode excludes warm-up and reports both aggregate and per-sequence throughput. OOM and unsupported cases remain explicit in JSON. The full default grid may exceed the available GPU memory for Llama and is not a quality evaluation.
+
+### Long-context recall benchmark (NIAH)
+
+Use the source distribution and install `.[niah]`. Run the 50-step smoke first:
+
+```bash
+python benchmarks/bench_niah_v038.py --mode synthetic --smoke-test --device cuda --compile
+```
+
+Drop `--smoke-test` for the seeded, parameter-matched training/evaluation grid. The synthetic task is single-passkey retrieval; do not interpret smoke scores as MQAR or trained-model evidence. Checkpoint mode needs trained local checkpoint paths: `--checkpoint` (sliding), `--global-checkpoint`, and `--llama-checkpoint`. Missing comparators are marked explicitly. Provide the original `--checkpoint-config` for legacy 0.3.8 VIESI HF exports, and `--corpus path/to/text.txt` to use a reproducible external corpus. Packed/global attention is not enabled in the delivered architecture: the global comparator overrides only MLA layer 8 (one-based) for that benchmark instance.
+
+Reports are JSON, Markdown and PNG in `benchmarks/results/` (or `results/smoke/` for smoke). Reported VRAM is allocated and reserved in MiB, not whole-device usage. Needle position and OOM are retained per sample.

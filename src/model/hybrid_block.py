@@ -8,7 +8,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .bitlinear import BitLinear
-from .mamba2_block import AttnRing, Mamba2Block, fused_rms_norm
+from .attention_cache import AttnRing
+from .mamba2_block import Mamba2Block, fused_rms_norm
 from .mod_moe import VectorizedBitMoE
 from .ssm_kernel import ssm_scan
 
@@ -100,7 +101,7 @@ class LinearSSMBlock(nn.Module):
         return out
 
 
-def _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout, block=256):
+def _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout, block=256, key_valid=None):
     """Sliding-window SDPA in blocks so the mask is O(block * window), never O(L^2)."""
     out = torch.empty_like(q)
     qlen = q.shape[-2]
@@ -117,6 +118,8 @@ def _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout, block=256):
         q_abs = q_abs0 + torch.arange(qb, device=q.device).view(-1, 1)
         k_abs = k_pos0 + k_begin + torch.arange(kb, device=q.device).view(1, -1)
         allowed = (k_abs <= q_abs) & ((q_abs - k_abs) < window) | (q_abs == k_abs)
+        if key_valid is not None:
+            allowed = allowed & key_valid[k_begin:k_end]
         mask = torch.zeros(qb, kb, device=q.device, dtype=q.dtype)
         mask = mask.masked_fill(~allowed, float("-inf"))
         out[:, :, start:end] = F.scaled_dot_product_attention(
@@ -168,7 +171,7 @@ def _flex_sliding(q, k, v, window):
 class MultiHeadLatentAttention(nn.Module):
     """Sliding-window MLA. SDPA never builds a full T×T mask.
 
-    KV is the low-rank latent, trimmed to ``sliding_window``, so decode attention
+    Static inference caches projected keys and values, so decode attention
     is O(window) rather than O(sequence).
     """
 
@@ -220,59 +223,56 @@ class MultiHeadLatentAttention(nn.Module):
         query, latent = fused.split((self.hidden_size, self.kv_latent_dim), dim=-1)
         return query, latent
 
-    def _grow_zeta_rope(self, q_pos: torch.Tensor, k_pos: torch.Tensor, ref: torch.Tensor) -> None:
-        """Extend ``rope_cos`` / ``rope_sin`` to cover the positions this call uses.
-
-        Eager only. A ``.item()`` here would break the compiled one-token path; that path
-        uses the table the eager prefill already grew.
-        """
-        positions = torch.cat((q_pos.reshape(-1), k_pos.reshape(-1)))
-        if positions.numel() == 0:
-            return
-        need = int(positions.detach().max().clamp_min(0).item()) + 1
+    def _grow_zeta_rope(self, need: int, ref: torch.Tensor) -> None:
+        """Grow the optional eager table using positions already known on the host."""
         device = ref.device
-        have = 0 if self.rope_cos is None else int(self.rope_cos.shape[0])
+        have = 0 if self.rope_cos is None else self.rope_cos.shape[0]
         wrong_device = self.rope_cos is not None and self.rope_cos.device != device
         if have >= need and not wrong_device:
             return
-        if have == 0 or wrong_device:
-            new_len = max(need, 1)
-        else:
-            new_len = have
-            while new_len < need:
-                new_len *= 2
+        new_len = max(need, have * 2 if not wrong_device else 0)
         dtype = self.rope_cos.dtype if self.rope_cos is not None else torch.float32
         from ..reasoning.riemann_priors import zeta_rope_tables
 
-        cos, sin = zeta_rope_tables(self.head_dim, new_len, device=device, dtype=dtype)
-        self.rope_cos = cos
-        self.rope_sin = sin
+        self.rope_cos, self.rope_sin = zeta_rope_tables(
+            self.head_dim, new_len, device=device, dtype=dtype
+        )
 
-    def _maybe_rope(self, q: torch.Tensor, k: torch.Tensor, q_pos: torch.Tensor, k_pos: torch.Tensor):
-        if not self.zeta_rope:
-            return q, k
-        if not torch.compiler.is_compiling():
-            self._grow_zeta_rope(q_pos, k_pos, q)
-        if self.rope_cos is None or self.rope_sin is None:
-            return q, k
-        cos_q = self.rope_cos.index_select(0, q_pos.reshape(-1).clamp(min=0))
-        sin_q = self.rope_sin.index_select(0, q_pos.reshape(-1).clamp(min=0))
-        cos_k = self.rope_cos.index_select(0, k_pos.reshape(-1).clamp(min=0))
-        sin_k = self.rope_sin.index_select(0, k_pos.reshape(-1).clamp(min=0))
-        from ..reasoning.riemann_priors import apply_rope
+    def _maybe_rope(self, q, k, q_pos, k_pos, known_end: Optional[int] = None):
+        from ..reasoning.riemann_priors import apply_rope, zeta_rope_inv_freq
 
+        if known_end is not None:
+            self._grow_zeta_rope(known_end, q)
+            cos_q = self.rope_cos.index_select(0, q_pos.reshape(-1))
+            sin_q = self.rope_sin.index_select(0, q_pos.reshape(-1))
+            cos_k = self.rope_cos.index_select(0, k_pos.reshape(-1))
+            sin_k = self.rope_sin.index_select(0, k_pos.reshape(-1))
+        else:
+            # Cached decode can run beyond the eager table. Calculate only the
+            # requested positions on-device, rather than reading/growing a bound.
+            inv = zeta_rope_inv_freq(self.head_dim, device=q.device)
+
+            def angles(pos):
+                freq = torch.outer(pos.reshape(-1).float(), inv)
+                cos = freq.cos().repeat_interleave(2, dim=-1)[:, :self.head_dim]
+                sin = freq.sin().repeat_interleave(2, dim=-1)[:, :self.head_dim]
+                return cos, sin
+
+            cos_q, sin_q = angles(q_pos)
+            cos_k, sin_k = (cos_q, sin_q) if k_pos is q_pos else angles(k_pos)
         return apply_rope(q, cos_q, sin_q), apply_rope(k, cos_k, sin_k)
 
     def _shape(self, t: torch.Tensor, batch: int, length: int) -> torch.Tensor:
         return t.view(batch, length, self.num_heads, self.head_dim).transpose(1, 2)
 
-    def _attend(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, q_pos0: int, k_pos0: int) -> torch.Tensor:
+    def _attend(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
+                q_pos0: int, k_pos0: int, key_valid=None) -> torch.Tensor:
         qlen = q.shape[-2]
         klen = k.shape[-2]
         window = self.sliding_window
         dropout = self.dropout_p if self.training else 0.0
         end_aligned = (k_pos0 + klen) == (q_pos0 + qlen)
-        if q.is_cuda and end_aligned:
+        if q.is_cuda and end_aligned and key_valid is None:
             flashed = _flash_sliding(q, k, v, window, dropout)
             if flashed is not None:
                 return flashed
@@ -280,21 +280,24 @@ class MultiHeadLatentAttention(nn.Module):
                 flexed = _flex_sliding(q, k, v, window)
                 if flexed is not None:
                     return flexed
-        full_causal = k_pos0 == 0 and q_pos0 == 0 and qlen == klen and window >= qlen
+        full_causal = key_valid is None and k_pos0 == 0 and q_pos0 == 0 and qlen == klen and window >= qlen
         if full_causal:
             return F.scaled_dot_product_attention(q, k, v, dropout_p=dropout, is_causal=True)
-        if qlen > 512 and window < qlen:
-            return _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout)
+        if qlen > 512 and (window < qlen or key_valid is not None):
+            return _blocked_sliding(q, k, v, window, q_pos0, k_pos0, dropout, key_valid=key_valid)
         q_abs = q_pos0 + torch.arange(qlen, device=q.device).view(-1, 1)
         k_abs = k_pos0 + torch.arange(klen, device=q.device).view(1, -1)
         allowed = (k_abs <= q_abs) & ((q_abs - k_abs) < window) | (q_abs == k_abs)
+        if key_valid is not None:
+            allowed = allowed & key_valid
         mask = torch.zeros(qlen, klen, device=q.device, dtype=q.dtype)
         mask = mask.masked_fill(~allowed, float("-inf"))
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout, is_causal=False)
 
-    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False):
+    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None):
         if isinstance(kv_cache, AttnRing) or (use_cache and kv_cache is None and self.static_kv_cache):
-            return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None, use_cache)
+            return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None,
+                                      use_cache, prefill_start)
         batch, qlen, dim = x.shape
         h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
         q_lin, c_new = self._q_and_latent(h)
@@ -311,7 +314,7 @@ class MultiHeadLatentAttention(nn.Module):
         if self.zeta_rope:
             q_pos = torch.arange(qlen, device=q.device) + hist
             k_pos = torch.arange(k.shape[-2], device=q.device) + k0
-            q, k = self._maybe_rope(q, k, q_pos, k_pos)
+            q, k = self._maybe_rope(q, k, q_pos, k_pos, hist + qlen)
         attn = self._attend(q, k, v, q_pos0=hist, k_pos0=k0)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))
@@ -323,69 +326,52 @@ class MultiHeadLatentAttention(nn.Module):
             return out, stored
         return out
 
-    def _ordered_history(self, ring: AttnRing) -> torch.Tensor:
-        valid = ring.valid_pos >= 0
-        count = int(valid.sum())
-        if count <= 0:
-            return ring.latent[:, :0]
-        order = torch.argsort(ring.valid_pos)
-        return ring.latent.index_select(1, order[-count:])
-
-    def _ring_step(self, x: torch.Tensor, q: torch.Tensor, c_new: torch.Tensor, ring: AttnRing) -> torch.Tensor:
-        """One token. Positions are tensors; nothing here reads a Python length."""
-        window = ring.latent.shape[1]
-        slot = ring.cache_pos.remainder(window)
-        ring.latent.index_copy_(1, slot, c_new)
-        ring.valid_pos.index_copy_(0, slot, ring.cache_pos)
-        k = self._shape(self.k_up(ring.latent), x.shape[0], window)
-        v = self._shape(self.v_up(ring.latent), x.shape[0], window)
+    def _ring_step(self, x: torch.Tensor, q: torch.Tensor, k: torch.Tensor,
+                   v: torch.Tensor, ring: AttnRing) -> torch.Tensor:
         if self.zeta_rope:
-            q, k = self._maybe_rope(q, k, ring.cache_pos, ring.valid_pos.clamp(min=0))
-        allow = (ring.valid_pos >= 0) & (ring.valid_pos <= ring.cache_pos) & ((ring.cache_pos - ring.valid_pos) < window)
-        blocked = ~allow.view(1, 1, 1, window)
-        if ring.attn_mask.dtype != q.dtype or ring.attn_mask.device != q.device:
-            ring.attn_mask = torch.zeros(1, 1, 1, window, device=q.device, dtype=q.dtype)
-        ring.attn_mask.zero_()
-        ring.attn_mask.masked_fill_(blocked, float("-inf"))
-        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=ring.attn_mask, dropout_p=0.0, is_causal=False)
-        merged = attn.transpose(1, 2).contiguous().view(x.shape[0], 1, x.shape[-1])
-        ring.cache_pos.add_(1)
+            q, k = self._maybe_rope(q, k, ring.cache_pos, ring.cache_pos)
+        ring.append(k, v)
+        attn = ring.attend_one(q)
+        merged = attn.transpose(1, 2).contiguous().view_as(x)
         return x + self.o_proj(self.dropout(merged))
 
-    def _forward_ring(self, x: torch.Tensor, ring: Optional[AttnRing], use_cache: bool):
+    def _forward_ring(self, x: torch.Tensor, ring: Optional[AttnRing], use_cache: bool,
+                      prefill_start: Optional[int]):
         batch, qlen, dim = x.shape
         h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
-        q_lin, c_new = self._q_and_latent(h)
+        q_lin, latent = self._q_and_latent(h)
         q = self._shape(q_lin, batch, qlen)
+        k = self._shape(self.k_up(latent), batch, qlen)
+        v = self._shape(self.v_up(latent), batch, qlen)
+        if ring is not None and qlen == 1:
+            out = self._ring_step(x, q, k, v, ring)
+            return (out, ring) if use_cache else out
+
+        # A fresh chunked prefill knows its offset from the input shape and loop.
+        # A resumed prefill has only device positions: gather a bounded, right-
+        # aligned prefix and mask the unfilled slots without reading a scalar.
+        start = 0 if ring is None else prefill_start
         if ring is None:
-            ring = AttnRing.allocate(batch, self.sliding_window, self.kv_latent_dim, x.device, c_new.dtype)
-        if qlen == 1:
-            out = self._ring_step(x, q, c_new.detach(), ring)
-            if use_cache:
-                return out, ring
-            return out
-        hist = self._ordered_history(ring)
-        if hist.numel() == 0:
-            c_all = c_new
-            hist_len = 0
-        else:
-            c_all = torch.cat((hist, c_new), dim=1)
-            hist_len = hist.shape[1]
-        k = self._shape(self.k_up(c_all), batch, c_all.shape[1])
-        v = self._shape(self.v_up(c_all), batch, c_all.shape[1])
+            ring = AttnRing.allocate(batch, self.num_heads, self.sliding_window,
+                                     self.head_dim, k.device, k.dtype)
+        hist_len = ring.window - 1 if start is None else min(start, ring.window - 1)
         if self.zeta_rope:
-            start = int(ring.cache_pos[0])
-            q_pos = torch.arange(qlen, device=q.device) + start
-            k_pos = torch.arange(k.shape[-2], device=q.device) + (start - hist_len)
-            q, k = self._maybe_rope(q, k, q_pos, k_pos)
-        attn = self._attend(q, k, v, q_pos0=hist_len, k_pos0=0)
+            positions = torch.arange(qlen, device=q.device) + (ring.cache_pos if start is None else start)
+            q, k = self._maybe_rope(q, k, positions, positions, None if start is None else start + qlen)
+        key_valid = None
+        if hist_len:
+            k_hist, v_hist = ring.history(hist_len)
+            k_all = torch.cat((k_hist, k), dim=2)
+            v_all = torch.cat((v_hist, v), dim=2)
+            if start is None:
+                key_valid = torch.cat((ring.history_valid(hist_len), k.new_ones(qlen, dtype=torch.bool)))
+        else:
+            k_all, v_all = k, v
+        attn = self._attend(q, k_all, v_all, q_pos0=hist_len, k_pos0=0, key_valid=key_valid)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))
-        end_pos = int(ring.cache_pos[0]) + qlen
-        ring.repack_tail(c_all.detach(), end_pos)
-        if use_cache or ring is not None:
-            return out, ring
-        return out
+        ring.write_tail(k, v, start)
+        return out, ring
 
 
 class SparseSlidingWindowMLA(MultiHeadLatentAttention):
@@ -432,8 +418,9 @@ class HybridBlock(nn.Module):
         else:
             self.core = LinearSSMBlock(config)
 
-    def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False):
+    def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False,
+                *, prefill_start: Optional[int] = None):
         want = use_cache or cache is not None
         if self.use_attention:
-            return self.core(x, kv_cache=cache, use_cache=want)
+            return self.core(x, kv_cache=cache, use_cache=want, prefill_start=prefill_start)
         return self.core(x, state=cache, use_cache=want)

@@ -1,0 +1,5 @@
+include CHANGELOG.md
+include benchmarks/bench_v038.py benchmarks/acceptance_038.py
+recursive-include configs *.yaml
+recursive-include tests *.py
+include benchmarks/bench_niah_v038.py benchmarks/niah_global.py
