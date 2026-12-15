@@ -73,7 +73,8 @@ viesi/
 * **`reasoning.yaml`:** Increase the maximum number of iterations (`max_loops: 5`), tighter convergence threshold, `weight_bits: 4` and a higher anchor activation rate (`0.70`).
 * **`formal_verification.yaml`:** Tighten verification at every step (`max_loops: 6`, `verifier_loss_weight: 0.20`, `weight_bits: 8`, `latent_carry_over: false` to avoid state drift between separate problems).
 * **`fast.yaml` / `fast_e1.yaml`:** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the 138,852,768-parameter variant used for the 0.3.3 Llama comparison. `static_kv_cache` is on and `prefill_chunk_size` is 4096.
-* **`fast_e2.yaml`:** Same layout as `fast_e1` with SSM state 32 instead of 64 (138,164,640 parameters, within 2% of `fast_e1`). It is not benchmarked.
+* **`fast_e2.yaml`:** Same layout as `fast_e1` with SSM state 32 instead of 64 (plus the 0.3.5 `dt_bias` parameters). It is not benchmarked. A smaller state is not known to be faster than 64 on an RTX 4090; measure it before preferring it.
+* **`reasoning_verified.yaml`:** Turns on optional verifiable depth. The new heads are untrained and are not a verifier until you train them.
 
 ---
 
@@ -81,16 +82,16 @@ viesi/
 
 ### Step 1: Environment setup
 
-Package version **0.3.4**:
+Package version **0.3.5**:
 
 ```bash
-pip install viesi==0.3.4
+pip install viesi==0.3.5
 ```
 
 The base install is PyTorch and PyYAML only, so CPU tests do not need CUDA kernels. On Linux with CUDA, the optional extra pulls in `mamba-ssm`, `causal-conv1d`, `flash-linear-attention`, and `flash-attn`:
 
 ```bash
-pip install 'viesi[fast]==0.3.4'
+pip install 'viesi[fast]==0.3.5'
 ```
 
 For a checkout of this repo, `pip install -e .` or `pip install -e '.[fast]'` instead of the pinned release. `transformers` and `safetensors` are only needed for Hugging Face export (`pip install 'viesi[hf]'`). PQC signing falls back when `liboqs` is not installed.
@@ -182,7 +183,21 @@ Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, 
 
 A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. It does not measure tokens per second, and this release has no 24 GB run at those lengths.
 
-The design target for 0.3.4 is parity or better than a same-size Transformer at 512–8K, and at least a 10× speed advantage at 256K–1M for both prefill and decode. That target is not a measured result.
+The design target for 0.3.4 is parity or better than a same-size Transformer at 512–8K, and at least a 10× speed advantage at 256K–1M for both prefill and decode. That target is not a measured result. 0.3.5 does not add a new measurement.
+
+## 5b. Decode fixes and optional verification (0.3.5)
+
+`dt_bias` is a learned per-head vector. Decode passes it to `selective_state_update` expanded to `(nheads, headdim)` with `dt_softplus=True`, so the kernel applies the bias and softplus itself. A missing `dt_bias` in an old checkpoint is filled from the module default. The CUDA step is also registered as `viesi::ssm_step` so a compiler can treat the state update as one mutating op.
+
+The attention ring used by `fast_e1` always attends its fixed window. A `cache_pos` tensor of shape `(1,)` and a `valid_pos` buffer (initialised to -1) replace the Python length in the one-token path. Prompts no longer than `prefill_chunk_size` (4096 on `fast_e1`) are still one forward, and that first chunk still tries FlashAttention. Query and latent projections are one matrix. `generate` and `prefill` still default to one logit position.
+
+`mamba_split_conv1d_scan_combined` is not used. It convolves `x`, `B`, and `C` as one sequence; this block convolves `x` only, and switching would change the layer.
+
+Verifiable depth is off unless `recurrent_depth.enable_verifiable_depth` is true (`configs/reasoning_verified.yaml`). It adds a shared refinement cell, a halting head trained with a PonderNet geometric prior (`ponder_lambda` default 0.5), and eight learned statement slots. The trace keeps per-step halt, progress, and alignment scores plus the slot summary, not every latent. **Untrained heads are not evidence of verification.**
+
+`viesi.reasoning.riemann_priors` holds optional priors inspired by the spacing of zeta zeros: the first 1024 ordinates, a GUE log-gas penalty on singular values, RoPE frequencies rescaled from those ordinates, an init for `A_log` / `dt_bias`, and a contraction penalty `||h_k - h_{k-1}||` against `2^{-(k+1)}`. Each flag defaults off. None of this is a proof of the Riemann hypothesis, and none of it has a measured effect until a model is trained with the flag on. `benchmarks/ablation_035.py` only describes variants V0–V3.
+
+`fast_e2` still uses SSM state 32. That choice may not be faster than state 64 on an RTX 4090.
 
 ## 6. Benchmarks (0.3.3, RTX 4090)
 

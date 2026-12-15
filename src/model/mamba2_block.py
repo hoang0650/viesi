@@ -9,6 +9,7 @@ what CPU CI executes.
 
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from typing import Optional
@@ -54,6 +55,14 @@ def _note_step_failure(exc: BaseException) -> None:
         raise RuntimeError(message) from exc
 
 
+def mamba2_dt_bias_init(nheads: int, device=None, dtype=torch.float32) -> torch.Tensor:
+    """Inverse-softplus of a log-uniform dt in ``[0.001, 0.1]``, as in Mamba-2."""
+    u = torch.rand(nheads, device=device, dtype=dtype)
+    dt = torch.exp(u * (math.log(0.1) - math.log(0.001)) + math.log(0.001))
+    dt = dt.clamp(min=1e-4)
+    return dt + torch.log(-torch.expm1(-dt))
+
+
 def _expand_mamba2_step_args(
     x: torch.Tensor,
     dt: torch.Tensor,
@@ -62,24 +71,63 @@ def _expand_mamba2_step_args(
     C: torch.Tensor,
     D: torch.Tensor,
     d_state: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Layouts from ``mamba_ssm`` ``Mamba2.step`` (ngroups=1, dt already prepared).
+    dt_bias: Optional[torch.Tensor] = None,
+):
+    """Mamba-2 step layouts. ``dt_bias`` is always a tensor so the kernel can read its stride.
 
-    ``x`` is ``(B, nheads, headdim)``. ``dt`` becomes ``(B, nheads, headdim)`` by a
-    stride-0 expand (``tie_hdim``). ``A`` becomes ``(nheads, headdim, d_state)``.
-    ``B`` and ``C`` become ``(B, ngroups, d_state)``. ``D`` becomes ``(nheads, headdim)``.
+    Stride-0 expands keep ``tie_hdim`` (the kernel special-cases ``stride(-1) == 0``).
     """
     nheads, headdim = x.shape[1], x.shape[2]
     dt_k = dt if dt.ndim == 3 else dt.unsqueeze(-1).expand(-1, -1, headdim)
     A_k = A_neg.reshape(nheads, 1, 1).expand(nheads, headdim, d_state)
     D_k = D.reshape(nheads, 1).expand(nheads, headdim)
+    if dt_bias is None:
+        dt_bias_k = dt.new_zeros(nheads, 1).expand(nheads, headdim)
+    else:
+        dt_bias_k = dt_bias.to(dtype=dt.dtype).reshape(nheads, 1).expand(nheads, headdim)
     if B.ndim == 2:
         B_k = B.unsqueeze(1)
         C_k = C.unsqueeze(1)
     else:
         B_k = B
         C_k = C
-    return dt_k, A_k, B_k, C_k, D_k
+    return dt_k, A_k, B_k, C_k, D_k, dt_bias_k
+
+
+_SSM_STEP = None
+
+
+def _ssm_step_op():
+    """``viesi::ssm_step`` mutates ``state`` and has a fake so compile does not graph-break."""
+    global _SSM_STEP
+    if _SSM_STEP is not None:
+        return _SSM_STEP
+    if not hasattr(torch, "library") or not hasattr(torch.library, "custom_op"):
+        return None
+
+    @torch.library.custom_op("viesi::ssm_step", mutates_args=("state",))
+    def ssm_step(
+        state: torch.Tensor,
+        x: torch.Tensor,
+        dt: torch.Tensor,
+        A: torch.Tensor,
+        B: torch.Tensor,
+        C: torch.Tensor,
+        D: torch.Tensor,
+        dt_bias: torch.Tensor,
+    ) -> torch.Tensor:
+        from mamba_ssm.ops.triton.selective_state_update import selective_state_update
+
+        return selective_state_update(
+            state, x, dt, A, B, C, D=D, z=None, dt_bias=dt_bias, dt_softplus=True
+        )
+
+    @ssm_step.register_fake
+    def _ssm_step_fake(state, x, dt, A, B, C, D, dt_bias):
+        return torch.empty_like(x)
+
+    _SSM_STEP = ssm_step
+    return ssm_step
 
 
 def _prepare_dt(
@@ -274,8 +322,10 @@ def _mamba_step(
     C: torch.Tensor,
     D: torch.Tensor,
     state: torch.Tensor,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = True,
 ) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
-    """Single-token Mamba-2 update. ``dt`` is already bias/softplus/clamped, shape ``(B, H)``."""
+    """Single-token update. ``dt`` is raw when ``dt_softplus`` is true; the kernel adds ``dt_bias``."""
     global STEP_KERNEL_HITS
     if not x.is_cuda:
         return None
@@ -285,20 +335,25 @@ def _mamba_step(
         _note_step_failure(exc)
         return None
     try:
-        dt_k, A_k, B_k, C_k, D_k = _expand_mamba2_step_args(x, dt, A_neg, B, C, D, state.shape[-1])
-        # dt is already prepared, so the kernel must not softplus it again.
-        y = selective_state_update(
-            state,
-            x,
-            dt_k,
-            A_k,
-            B_k,
-            C_k,
-            D=D_k,
-            z=None,
-            dt_bias=None,
-            dt_softplus=False,
+        dt_k, A_k, B_k, C_k, D_k, dt_bias_k = _expand_mamba2_step_args(
+            x, dt, A_neg, B, C, D, state.shape[-1], dt_bias
         )
+        op = _ssm_step_op() if dt_softplus else None
+        if op is not None:
+            y = op(state, x, dt_k, A_k, B_k, C_k, D_k, dt_bias_k)
+        else:
+            y = selective_state_update(
+                state,
+                x,
+                dt_k,
+                A_k,
+                B_k,
+                C_k,
+                D=D_k,
+                z=None,
+                dt_bias=dt_bias_k,
+                dt_softplus=dt_softplus,
+            )
     except Exception as exc:
         _note_step_failure(exc)
         return None
@@ -384,19 +439,21 @@ def ssd_scan(
     dt_softplus: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     backend = active_ssm_backend()
-    prepared = _prepare_dt(dt.float(), dt_bias, dt_softplus)
     a_neg = _negative_A(A)
     if x.shape[1] == 1:
         x1 = x[:, 0]
-        dt1 = prepared[:, 0]
+        dt1 = dt[:, 0].float()
         h0 = x.new_zeros(x.shape[0], x.shape[2], x.shape[3], B.shape[-1]) if state is None else state
         if backend == "mamba_ssm":
-            got = _mamba_step(x1, dt1, a_neg, B[:, 0], C[:, 0], D, h0)
+            got = _mamba_step(x1, dt1, a_neg, B[:, 0], C[:, 0], D, h0, dt_bias=dt_bias, dt_softplus=dt_softplus)
             if got is not None:
                 y, h = got
                 return y.unsqueeze(1), h
-        y, h = pytorch_ssd_step(x1, dt1, A, B[:, 0], C[:, 0], D, h0, inplace=True)
+        y, h = pytorch_ssd_step(
+            x1, dt1, A, B[:, 0], C[:, 0], D, h0, dt_bias=dt_bias, dt_softplus=dt_softplus, inplace=True
+        )
         return y.unsqueeze(1), h
+    prepared = _prepare_dt(dt.float(), dt_bias, dt_softplus)
     if backend == "mamba_ssm":
         got = _mamba_ssd(x, prepared, a_neg, B, C, D, state)
         if got is not None:
@@ -423,7 +480,27 @@ class AttnRing:
     @classmethod
     def allocate(cls, batch: int, window: int, latent_dim: int, device, dtype) -> "AttnRing":
         latent = torch.zeros(batch, window, latent_dim, device=device, dtype=dtype)
-        return cls(latent, 0, torch.empty_like(latent))
+        ring = cls(latent, 0, torch.empty_like(latent))
+        ring.valid_pos = torch.full((window,), -1, device=device, dtype=torch.long)
+        ring.cache_pos = torch.zeros((1,), device=device, dtype=torch.long)
+        ring.attn_mask = torch.zeros(1, 1, 1, window, device=device, dtype=dtype)
+        return ring
+
+    def repack_tail(self, ordered: torch.Tensor, end_pos: int) -> None:
+        """Store the last ``window`` time-ordered latents in circular slots."""
+        window = self.latent.shape[1]
+        tail = ordered if ordered.shape[1] <= window else ordered[:, -window:]
+        count = tail.shape[1]
+        start = int(end_pos) - count
+        positions = torch.arange(start, int(end_pos), device=tail.device, dtype=torch.long)
+        slots = positions.remainder(window)
+        self.latent.zero_()
+        self.valid_pos.fill_(-1)
+        if count:
+            self.latent.index_copy_(1, slots, tail)
+            self.valid_pos.index_copy_(0, slots, positions)
+        self.cache_pos.fill_(int(end_pos))
+        self.length = count
 
     def valid(self) -> torch.Tensor:
         if self.length <= 0:
@@ -449,6 +526,18 @@ class AttnRing:
             self.latent[:, :keep].copy_(self.scratch[:, :keep])
         self.latent[:, keep : keep + step].copy_(new)
         self.length = window
+
+
+def fused_rms_norm(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
+    """Triton RMSNorm on CUDA inference. Same formula as ``nn.RMSNorm``; residual stays a separate add."""
+    if (not x.is_cuda) or torch.is_grad_enabled():
+        return norm(x)
+    try:
+        from mamba_ssm.ops.triton.layer_norm import rms_norm_fn
+
+        return rms_norm_fn(x, norm.weight, None, eps=norm.eps)
+    except Exception:
+        return norm(x)
 
 
 class Mamba2Block(nn.Module):
@@ -497,13 +586,24 @@ class Mamba2Block(nn.Module):
         nn.init.kaiming_uniform_(self.conv_weight, a=5**0.5)
         self.A_log = nn.Parameter(torch.log(torch.arange(1, self.nheads + 1, dtype=torch.float32)))
         self.D = nn.Parameter(torch.ones(self.nheads))
+        self.dt_bias = nn.Parameter(mamba2_dt_bias_init(self.nheads))
+        self.dt_bias._no_weight_decay = True
         self.out_proj = proj(self.d_inner, d_model, False)
         self.dropout = nn.Dropout(dropout)
         self.backend_name = "pytorch"
 
+    def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
+        incoming = dict(state_dict)
+        if "dt_bias" not in incoming and any(not k.startswith("_") for k in incoming):
+            incoming["dt_bias"] = self.dt_bias.detach().clone()
+        try:
+            return super().load_state_dict(incoming, strict=strict, assign=assign)
+        except TypeError:
+            return super().load_state_dict(incoming, strict=strict)
+
     def forward(self, x: torch.Tensor, state: Optional[tuple[torch.Tensor, torch.Tensor]] = None, use_cache: bool = False):
         self.backend_name = active_ssm_backend()
-        h = self.norm(x)
+        h = fused_rms_norm(x, self.norm)
         proj = self.in_proj(h)
         x_inner, z, B, C, dt = proj.split(
             [self.d_inner, self.d_inner, self.d_state, self.d_state, self.nheads],
@@ -523,6 +623,7 @@ class Mamba2Block(nn.Module):
             C,
             self.D.float(),
             ssm_state,
+            dt_bias=self.dt_bias,
             dt_softplus=True,
         )
         y = y.reshape(batch, length, self.d_inner) * F.silu(z)

@@ -1,0 +1,44 @@
+# Optional verifiable-depth preset. The heads do nothing useful until trained.
+# Riemann-hypothesis-inspired priors stay off here; turn them on explicitly.
+profile: reasoning_verified
+model:
+  vocab_size: 32000
+  hidden_dim: 768
+  num_layers: 16
+  attention_interval: 8
+  sliding_window: 512
+  latent_dim: 128
+  num_heads: 12
+  tie_embeddings: true
+  use_bitlinear: true
+  weight_bits: 4
+  act_bits: 8
+  dropout: 0.0
+  use_mod: true
+  use_moe: true
+security:
+  pqc_enabled: true
+  pqc_algorithm: ML-DSA-65
+  pqc_key_id: viesi-pqc-key-01
+mod_moe:
+  num_experts: 8
+  top_k: 2
+  expert_ffn_mult: 2.5
+  mod_keep_ratio: 0.85
+  use_mod: true
+  use_moe: true
+recurrent_depth:
+  enabled: true
+  max_loops: 4
+  early_exit_delta_threshold: 0.008
+  early_exit_consistency_threshold: 0.98
+  anchor_trigger_rate_target: 0.70
+  shared_weights: true
+  use_verifier: true
+  verifier_loss_weight: 0.10
+  enable_verifiable_depth: true
+  ponder_lambda: 0.5
+  anchor_slots: 8
+  enable_critical_line_prior: false
+  enable_gue_loss: false
+  enable_alignment_loss: false
