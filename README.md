@@ -27,7 +27,8 @@ viesi/
 │   └── fair_bench.py
 ├── docs/
 │   └── benchmarks/
-│       └── v036_speed_memory.png
+│       ├── v036_speed_memory.png
+│       └── v036_rh_ablation.png
 ├── configs/
 │   ├── balanced.yaml
 │   ├── fast.yaml
@@ -135,73 +136,7 @@ The `export/viesi-hf` directory will contain `config.json`, the weights file (`m
 
 ---
 
-## 5. Fast inference path (0.3.4)
-
-`configs/fast.yaml` and `configs/fast_e1.yaml` are the inference profiles. Older profiles (`balanced`, `long_context`, `reasoning`, `formal_verification`) still build the diagonal SSM, MoD/MoE, and recurrent depth.
-
-`model.ssm_backend` is the kernel that passed a one-time CUDA check against the PyTorch reference:
-
-- `mamba_ssm` — `mamba_chunk_scan_combined` for prefill, and `selective_state_update` for a single token when that call matches the Mamba-2 step layout. A failure is warned once. `VIESI_SSM_STRICT=1` raises instead of using the PyTorch step
-- `fla` — flash-linear-attention, only if that same check passes (state size 1)
-- `pytorch` — what CPU and a missing or mismatched kernel use
-
-0.3.3 fixes three 0.3.2 failures in `src/model/mamba2_block.py`:
-
-- The reference scan now uses `dA = exp(dt * A)` and an input term `dt * x * B`, including the same dt softplus/bias clamp and `D` skip as `mamba_chunk_scan_combined`. 0.3.2 omitted `dt` on the input, so the self-check rejected `mamba_ssm` (max error 3.72; with `dt` included the same comparison is 0.0085) and every token fell through a Python loop.
-- Chunked prefill keeps a multi-token conv when a conv state already exists (`causal_conv1d_fn` with `initial_states`, or a manual concat of that state). It no longer calls the single-token `causal_conv1d_update` for a chunk longer than one token. SSM state is passed with `initial_states` / `return_final_states`.
-- Decode is one recurrence step, not a chunk-scan of length 1. Without the kernel, prefill is a vectorized chunked SSD scan, not a Python loop over the sequence.
-
-```python
-import torch
-import viesi
-
-client = viesi.ViesiClient.from_preset("fast_e1", configs_dir="configs")
-model = client.model
-print(viesi.__version__, model.ssm_backend)
-
-prompt_ids = torch.randint(0, model.config.vocab_size, (1, 8192), device=client.device)
-prefill = model.prefill(prompt_ids, chunk_size=4096, num_logits_to_keep=1)
-print(tuple(prefill.logits.shape))  # (1, 1, vocab)
-
-out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
-```
-
-`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. The 0.3.6 measurement of that path is in the benchmark section. On that run compiled decode at 4K batch 1 recompiled every step. 0.3.7 keeps the kernel hit counters out of the compiled graph. That change has not been re-measured on a GPU.
-
-Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
-
-`benchmarks/fair_bench.py` is the measurement script. The benchmark section is VIESI 0.3.6 `fast_e1` and `fast_e2` against Llama and GPT-2, all on one RTX 4090.
-
-### Long-context memory (`fast_e1`)
-
-`fast_e1` keeps memory flat in sequence length aside from the input ids:
-
-- 2 of 16 layers are sliding-window attention (every 8th layer). The KV cache is a static ring of 512 latent vectors (`latent_dim` 128), plus one scratch buffer of that same shape. It does not grow with the prompt.
-- The other 14 layers are Mamba-2. The conv state is width 3 and the SSM state is `(batch, heads, 64, 64)`. Neither depends on length.
-- `prefill` uses chunks of 4096. A prompt no longer than one chunk is a single forward. Only the last chunk builds logits, and only `num_logits_to_keep` positions (1 in `generate`).
-- Mixture-of-Depths, Mixture-of-Experts, and recurrent depth are off, so there is no score history or carry that grows with the prompt.
-
-A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. The 0.3.6 RTX 4090 run measured those lengths; see the benchmark section.
-
-The design target was parity or better at 512–8K and at least 10× at 256K–1M for both prefill and decode. The 0.3.6 measurement is in the next section.
-
-## 5b. Decode fixes and optional verification (0.3.5)
-
-`dt_bias` is a learned per-head vector. Decode passes it to `selective_state_update` expanded to `(nheads, headdim)` with `dt_softplus=True`, so the kernel applies the bias and softplus itself. A missing `dt_bias` in an old checkpoint is filled from the module default. The CUDA step is also registered as `viesi::ssm_step` so a compiler can treat the state update as one mutating op.
-
-The attention ring used by `fast_e1` always attends its fixed window. A `cache_pos` tensor of shape `(1,)` and a `valid_pos` buffer (initialised to -1) replace the Python length in the one-token path. Prompts no longer than `prefill_chunk_size` (4096 on `fast_e1`) are still one forward, and that first chunk still tries FlashAttention. Query and latent projections are one matrix. `generate` and `prefill` still default to one logit position.
-
-`mamba_split_conv1d_scan_combined` is not used. It convolves `x`, `B`, and `C` as one sequence; this block convolves `x` only, and switching would change the layer.
-
-Verifiable depth is off unless `recurrent_depth.enable_verifiable_depth` is true (`configs/reasoning_verified.yaml`). It adds a shared refinement cell, a halting head trained with a PonderNet geometric prior (`ponder_lambda` default 0.5), and eight learned statement slots. The trace keeps per-step halt, progress, and alignment scores plus the slot summary, not every latent. **Untrained heads are not evidence of verification.**
-
-`viesi.reasoning.riemann_priors` holds optional priors inspired by the spacing of zeta zeros: the first 1024 ordinates, a GUE log-gas penalty on singular values, RoPE frequencies rescaled from those ordinates, an init for `A_log` / `dt_bias`, and a contraction penalty `||h_k - h_{k-1}||` against `2^{-(k+1)}`. Each flag defaults off. None of this is a proof of the Riemann hypothesis, and none of it has a measured effect until a model is trained with the flag on. `benchmarks/ablation_035.py` only describes variants V0–V3.
-
-`fast_e2` still uses SSM state 32. The 0.3.6 run measures it next to `fast_e1`.
-
-0.3.6 stops the fused RMSNorm path from calling Triton with `eps=None`. That release is what the benchmark section measures. 0.3.7 keeps `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` out of `torch.compile`, runs zeta init on the parameter's device, and grows a short zeta RoPE table to the positions in use. The GPU speed of those three changes has not been measured. Zeta RoPE, when the flag is on, is applied in prefill and in decode. The GUE penalty, when its flag is on, is added in training on the MLA latent rows even if verifiable depth is off. The contraction penalty still runs only inside verifiable depth. `reasoning_verified.yaml` sets `verifier_loss_weight` to 0.10 so a weight of 0 does not drop those losses. All of those flags still default off.
-
-## 6. Benchmarks (0.3.6, RTX 4090)
+## 5. Benchmarks (0.3.6, RTX 4090)
 
 VIESI 0.3.6 `fast_e1` and `fast_e2` versus a same-size Llama and a GPT-2-style Transformer. One pod (`3lt2de3805awpi`, RTX 4090 24 GB, RunPod SECURE, $0.89/h), started 2026-12-15 11:49:37 +0700. Every model ran on that pod, one process at a time. bf16, `inference_mode`, random weights, last-token logits, 512 through 1M tokens. The package was PyPI `viesi==0.3.6`, the same tree as commit `49892f6` (PR #9) aside from assets.
 
@@ -308,6 +243,25 @@ These three showed up while measuring 0.3.6. 0.3.7 changes the code for each of 
 1. **Compiled decode recompiles at 4K batch 1.** `FUSED_NORM_HITS += 1` ran inside the compiled decode graph. Dynamo guarded on that global, so each step recompiled. On this run that point is 0.2–0.5 tok/s (0.5 in the table) until the recompile limit is exhausted. The other compiled cells are fast because the limit was already spent. 0.3.7 increments `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` only when `torch.compiler.is_compiling()` is false.
 2. **Zeta init fails on GPU.** `init_mamba2_zeta_` raised "Expected all tensors to be on the same device" if the model was already on CUDA. 0.3.7 moves the spacing vector onto each parameter's device first.
 3. **Zeta RoPE table is too short past 512 positions.** Tables built as `sliding_window + 1` (513) indexed out of bounds for a training forward at sequence 1024 and for prefill past 512. 0.3.7 grows the table to the positions that call uses. The flag still defaults off.
+
+## 6. Riemann (RH-inspired) priors ablation
+
+Optional priors in `viesi.reasoning`, measured on an RTX 4090 with VIESI 0.3.6. Training is wikitext-103 for 3,000 steps, seeds 0 and 1. Each cell is the mean of the two seeds; the seeds are in parentheses. Every RH flag still defaults off.
+
+![Validation perplexity and training throughput for VIESI 0.3.6 variants V0 through V3](docs/benchmarks/v036_rh_ablation.png)
+
+| Variant | Features | Val ppl | Throughput |
+|---|---|---:|---:|
+| V0 | all RH off | 34.58 (34.66 / 34.49) | 60.3K (60,292 / 60,365) |
+| V1 | zeta RoPE + zeta Mamba-2 init | 35.50 (35.60 / 35.39) | 59.7K (59,697 / 59,753) |
+| V2 | V1 + GUE log-gas loss | 36.06 (36.05 / 36.08) | 55.9K (55,654 / 56,056) |
+| V3 | V2 + verifiable depth + 1/2 contraction | 36.14 (36.15 / 36.14) | 48.5K (48,416 / 48,546) |
+
+Eager decode at 4K batch 1, tok/s: off 78.9, V1 69.5, V2 71.7, V3 59.4.
+
+Peak memory at 128K prefill: off 373 MB, V1 783 MB, V2 1,009 MB, V3 1,033 MB. The V1–V3 figures are higher partly because of an oversized RoPE table workaround needed in 0.3.6. That workaround is fixed in 0.3.7, and this ablation was not re-run after the fix.
+
+At this small scale and short training, every RH variant is worse than V0 on both perplexity (+2.7% to +4.5%) and throughput (up to −20%). The features stay off by default. They are priors inspired by the spacing of zeta zeros. The Riemann hypothesis is unproven, and a longer training run was not tested.
 
 ## 7. 0.3.3 issues addressed in 0.3.4
 
