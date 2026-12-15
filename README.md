@@ -23,8 +23,12 @@ viesi/
 ├── README.md
 ├── assets/
 │   └── viesi_architecture_v3.png
+├── benchmarks/
+│   └── fair_bench.py
 ├── configs/
 │   ├── balanced.yaml
+│   ├── fast.yaml
+│   ├── fast_e1.yaml
 │   ├── formal_verification.yaml
 │   ├── long_context.yaml
 │   └── reasoning.yaml
@@ -37,8 +41,10 @@ viesi/
 │   │   ├── __init__.py
 │   │   ├── bitlinear.py
 │   │   ├── hybrid_block.py
+│   │   ├── mamba2_block.py
 │   │   ├── mod_moe.py
 │   │   ├── recurrent_depth.py
+│   │   ├── ssm_kernel.py
 │   │   ├── verifier_head.py
 │   │   └── viesi_model.py
 │   ├── security/
@@ -62,16 +68,27 @@ viesi/
 * **`long_context.yaml`:** Prioritize speed and memory for long contexts (`max_loops: 2`, more relaxed early exit threshold, `anchor_trigger_rate_target: 0.15`, `mod_keep_ratio: 0.60`).
 * **`reasoning.yaml`:** Increase the maximum number of iterations (`max_loops: 5`), tighter convergence threshold, `weight_bits: 4` and a higher anchor activation rate (`0.70`).
 * **`formal_verification.yaml`:** Tighten verification at every step (`max_loops: 6`, `verifier_loss_weight: 0.20`, `weight_bits: 8`, `latent_carry_over: false` to avoid state drift between separate problems).
+* **`fast.yaml` / `fast_e1.yaml` (0.3.3):** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M (138,852,768 parameter) variant used for a matched Llama comparison. `static_kv_cache` is on and `prefill_chunk_size` is 4096.
 
 ---
 
 ## 4. Quick setup and execution guide
 
 ### Step 1: Environment setup
+
+Package version **0.3.3**:
+
 ```bash
-pip install torch pyyaml pytest transformers
+pip install viesi==0.3.3
 ```
-*(If exported `model.safetensors`, install more `safetensors`; If using the original PQC on a supported system, install `liboqs` / `liboqs-python` corresponding.)*
+
+The base install is PyTorch and PyYAML only, so CPU tests do not need CUDA kernels. On Linux with CUDA, the optional extra pulls in `mamba-ssm`, `causal-conv1d`, `flash-linear-attention`, and `flash-attn`:
+
+```bash
+pip install 'viesi[fast]==0.3.3'
+```
+
+For a checkout of this repo, `pip install -e .` or `pip install -e '.[fast]'` instead of the pinned release. `transformers` and `safetensors` are only needed for Hugging Face export (`pip install 'viesi[hf]'`). PQC signing falls back when `liboqs` is not installed.
 
 ### Step 2: Running automated tests
 Run from the root directory `viesi/`:
@@ -112,58 +129,48 @@ The `export/viesi-hf` directory will contain `config.json`, the weights file (`m
 
 ---
 
-## 5. Runtime notes (0.3.1)
+## 5. Fast inference path (0.3.3)
 
-Version **0.3.1** keeps the 0.3.0 hybrid (SSM every block, sliding-window MLA every `attention_interval`, MoD+MoE, recurrent depth) and changes how it runs:
+`configs/fast.yaml` and `configs/fast_e1.yaml` are the inference profiles. Older profiles (`balanced`, `long_context`, `reasoning`, `formal_verification`) still build the diagonal SSM, MoD/MoE, and recurrent depth.
 
-- The SSM recurrence is a chunked parallel scan. Set `VIESI_SSM_SEQUENTIAL=1` to use the original token loop. On CUDA, if `mamba-ssm` or `flash-linear-attention` is installed, `VIESI_SSM_BACKEND=auto` uses a fused kernel only after it matches the PyTorch scan.
-- `model(..., use_cache=True)` returns a `ViesiCache` (SSM state, windowed MLA latents, MoD and anchor scores). The next call can pass only the new tokens. `ViesiClient.generate` uses that cache, so each new token does not re-run the prefix.
-- Cached logits match a full forward when every token is kept by MoD (`mod_keep_ratio=1`) and every token is an anchor (`anchor_trigger_rate_target=1`). Global top-k routing depends on future scores, so a sparse keep-ratio does not replay the past exactly.
-- Attention uses `F.scaled_dot_product_attention` on the sliding window, not a dense `T×T` mask.
-- Eval-mode BitLinear quantizes weights once and packs ternary values 4-per-byte. Training still uses the straight-through estimator. Triton is optional and not required for CPU.
-- `FastSSMBlock` is the optional Mamba-2 block (kernel when `mamba-ssm` and CUDA are present, otherwise a depthwise conv). It is not the backbone scan.
+`model.ssm_backend` is the kernel that passed a one-time CUDA check against the PyTorch reference:
 
-Install and import:
+- `mamba_ssm` — `mamba_chunk_scan_combined` for prefill, and `selective_state_update` plus `causal_conv1d_update` for a single token
+- `fla` — flash-linear-attention, only if that same check passes (state size 1)
+- `pytorch` — what CPU and a missing or mismatched kernel use
 
-```bash
-pip install -e .
-```
+0.3.3 fixes three 0.3.2 failures in `src/model/mamba2_block.py`:
+
+- The reference scan now uses `dA = exp(dt * A)` and an input term `dt * x * B`, including the same dt softplus/bias clamp and `D` skip as `mamba_chunk_scan_combined`. 0.3.2 omitted `dt` on the input, so the self-check rejected `mamba_ssm` (max error 3.72; with `dt` included the same comparison is 0.0085) and every token fell through a Python loop.
+- Chunked prefill keeps a multi-token conv when a conv state already exists (`causal_conv1d_fn` with `initial_states`, or a manual concat of that state). It no longer calls the single-token `causal_conv1d_update` for a chunk longer than one token. SSM state is passed with `initial_states` / `return_final_states`.
+- Decode is one recurrence step, not a chunk-scan of length 1. Without the kernel, prefill is a vectorized chunked SSD scan, not a Python loop over the sequence.
 
 ```python
 import torch
 import viesi
 
-client = viesi.ViesiClient.from_preset("balanced", configs_dir="configs")
-prompt_ids = torch.randint(0, client.model.config.vocab_size, (1, 16))
-out = client.generate(prompt_ids, max_new_tokens=8)
+client = viesi.ViesiClient.from_preset("fast_e1", configs_dir="configs")
+model = client.model
+print(viesi.__version__, model.ssm_backend)
+
+prompt_ids = torch.randint(0, model.config.vocab_size, (1, 8192), device=client.device)
+prefill = model.prefill(prompt_ids, chunk_size=4096, num_logits_to_keep=1)
+print(tuple(prefill.logits.shape))  # (1, 1, vocab)
+
+out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
 ```
 
-Do not treat this README as a speed claim. Long-context latency, throughput, and GPU memory versus a same-size Transformer have to be measured on the target GPU (see `src/benchmark.py` and the attached bench script). A CPU micro-benchmark only checks the scan and a small model.
+`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` (a CUDA graph on a GPU build of PyTorch). Leave it off for CPU or for the first debug run. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position.
 
-## 6. Fast inference path (0.3.2)
+Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
 
-`configs/fast.yaml` and `configs/fast_e1.yaml` turn off Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization. Each SSM layer is a Mamba-2 mixer (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M variant intended for a matched Llama comparison.
+`benchmarks/fair_bench.py` compares `fast_e1` with a parameter-matched HF Llama (bf16, last-token logits, StaticCache, compiled and eager decode). It writes only the numbers from the machine that ran it.
 
-`model.ssm_backend` reports the kernel actually selected:
+### Measured 0.3.2 GPU results
 
-- `mamba_ssm` — fused chunk scan (and causal-conv1d when that call succeeds), only if a one-time CUDA probe matches the PyTorch reference
-- `fla` — flash-linear-attention, under the same probe, and only for a state size of 1
-- `pytorch` — the reference SSD scan, which is what CPU and a missing or mismatched kernel use
+On the 0.3.2 GPU benchmark, VIESI was slower than the matched Llama. With `mamba_ssm` forced, prefill was about **0.62×** Llama. Decode at batch 1 was **22.7 tok/s** versus Llama **172.7 tok/s**. Decode at 4K context used about **21–29% less** memory than Llama. Those figures are for 0.3.2, whose self-check was still rejecting the fused scan until `dt` was added to the reference.
 
-Attention on CUDA tries FlashAttention's `window_size`, then FlexAttention's block mask, then blocked SDPA. The mask for the blocked path is per query block, not a full `L×L` matrix. With `static_kv_cache: true`, keys live in a fixed window ring.
-
-```python
-out = model.prefill(prompt_ids, num_logits_to_keep=1)  # chunked; logits are (B, 1, V)
-step = model.decode_one_token(next_id, out.cache)
-```
-
-`ViesiClient.generate(..., compile_decode=True)` compiles `decode_one_token` with `torch.compile(..., mode="reduce-overhead")`. Leave it off unless you are on a GPU and want a CUDA graph.
-
-Install the optional kernels with `pip install viesi[fast]` (Linux, CUDA). The default install stays PyTorch-only so CPU tests run without those packages.
-
-`benchmarks/fair_bench.py` is the measurement script (bf16, last-token logits, compiled and eager decode, VIESI chunked prefill vs a parameter-matched Llama). It does not bake in a speedup. The published 0.3.1 RTX 4090 run was slower than Llama; 0.3.2 has to be timed on a GPU before anyone treats it as faster.
-
-Older profiles (`balanced`, `long_context`, `reasoning`, `formal_verification`) still build the diagonal SSM, MoD/MoE, and recurrent depth from 0.3.1.
+**0.3.3 benchmark numbers are pending.** Do not treat this release as faster than Llama until `benchmarks/fair_bench.py` has been run on a GPU with `viesi[fast]` installed.
 
 ## 7. Working guidelines for programming agents (Codex, Grokbot, ...)
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "viesi"
-version = "0.3.2"
+version = "0.3.3"
 description = "VIESI hybrid SSM/MLA, MoD/MoE, BitLinear, and recurrent latent depth"
 readme = "README.md"
 requires-python = ">=3.10"

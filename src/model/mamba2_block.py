@@ -34,6 +34,83 @@ def reset_ssm_backend_cache() -> None:
     _BACKEND = None
 
 
+def _prepare_dt(
+    dt: torch.Tensor,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = False,
+    dt_limit: tuple[float, float] = (0.0, float("inf")),
+) -> torch.Tensor:
+    """Match ``mamba_chunk_scan_combined``: add ``dt_bias``, optional softplus, then clamp."""
+    if dt_bias is not None:
+        dt = dt + dt_bias.reshape(*([1] * (dt.ndim - 1)), -1)
+    if dt_softplus:
+        dt = F.softplus(dt)
+    return dt.clamp(min=dt_limit[0], max=dt_limit[1])
+
+
+def _negative_A(A: torch.Tensor) -> torch.Tensor:
+    """``A_log`` (positive) -> the negative decay the fused kernel consumes."""
+    return -F.softplus(A.float())
+
+
+def _as_grouped(B: torch.Tensor, nheads: int) -> torch.Tensor:
+    """``(B, L, N)`` or ``(B, L, H, N)`` -> ``(B, L, H, N)``."""
+    if B.ndim == 3:
+        return B.unsqueeze(2).expand(-1, -1, nheads, -1)
+    return B
+
+
+def pytorch_ssd_sequential(
+    x: torch.Tensor,
+    dt: torch.Tensor,
+    A: torch.Tensor,
+    B: torch.Tensor,
+    C: torch.Tensor,
+    D: torch.Tensor,
+    state: Optional[torch.Tensor] = None,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = False,
+    dt_limit: tuple[float, float] = (0.0, float("inf")),
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Token loop with ``dA = exp(dt * A)`` and input ``dt * x * B``. ``A`` is ``A_log``."""
+    batch, length, nheads, _headdim = x.shape
+    nstate = B.shape[-1]
+    h = x.new_zeros(batch, nheads, x.shape[-1], nstate) if state is None else state.to(dtype=torch.float32)
+    a_neg = _negative_A(A)
+    dt_f = _prepare_dt(dt.float(), dt_bias, dt_softplus, dt_limit)
+    x_f = x.float()
+    b_f = _as_grouped(B.float(), nheads)
+    c_f = _as_grouped(C.float(), nheads)
+    ys: list[torch.Tensor] = []
+    for t in range(length):
+        decay = torch.exp(dt_f[:, t] * a_neg)
+        step = dt_f[:, t, :, None, None] * x_f[:, t, :, :, None] * b_f[:, t, :, None, :]
+        h = h * decay[:, :, None, None] + step
+        ys.append(torch.einsum("bhpn,bhn->bhp", h, c_f[:, t]))
+    y = torch.stack(ys, dim=1)
+    y = y + x_f * D.float().view(1, 1, nheads, 1)
+    return y.to(dtype=x.dtype), h
+
+
+def _scan_chunk(decay: torch.Tensor, update: torch.Tensor, h0: Optional[torch.Tensor]) -> torch.Tensor:
+    """``h_t = decay_t * h_{t-1} + update_t`` over a short chunk. No ``(B, L, ...)`` outside the chunk."""
+    # decay: (B, C, H), update: (B, C, H, P, N)
+    a = decay.unsqueeze(-1).unsqueeze(-1)
+    b = update if h0 is None else update.clone()
+    if h0 is not None:
+        b0 = b[:, :1] + decay[:, :1, :, None, None] * h0[:, None]
+        b = b0 if b.shape[1] == 1 else torch.cat((b0, b[:, 1:]), dim=1)
+    length = a.shape[1]
+    step = 1
+    while step < length:
+        a_left = torch.cat((torch.ones_like(a[:, :step]), a[:, :-step]), dim=1)
+        b_left = torch.cat((torch.zeros_like(b[:, :step]), b[:, :-step]), dim=1)
+        b = a * b_left + b
+        a = a * a_left
+        step *= 2
+    return b
+
+
 def pytorch_ssd(
     x: torch.Tensor,
     dt: torch.Tensor,
@@ -42,40 +119,73 @@ def pytorch_ssd(
     C: torch.Tensor,
     D: torch.Tensor,
     state: Optional[torch.Tensor] = None,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = False,
+    dt_limit: tuple[float, float] = (0.0, float("inf")),
+    chunk_size: int = 64,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Sequential SSD. ``x`` is ``(B, L, H, P)``; state is ``(B, H, P, N)``."""
-    batch, length, nheads, headdim = x.shape
-    nstate = B.shape[-1]
-    h = (
-        x.new_zeros(batch, nheads, headdim, nstate)
-        if state is None
-        else state.to(dtype=torch.float32)
-    )
-    a_neg = -F.softplus(A.float())
-    ys: list[torch.Tensor] = []
+    """Vectorized chunked SSD. Same recurrence as ``pytorch_ssd_sequential``."""
+    _batch, length, nheads, _headdim = x.shape
+    a_neg = _negative_A(A)
+    dt_f = _prepare_dt(dt.float(), dt_bias, dt_softplus, dt_limit)
     x_f = x.float()
-    dt_f = dt.float()
-    b_f = B.float()
-    c_f = C.float()
-    for t in range(length):
-        decay = torch.exp(dt_f[:, t] * a_neg).to(dtype=h.dtype)
-        h = h * decay[:, :, None, None]
-        h = h + x_f[:, t, :, :, None] * b_f[:, t, None, None, :]
-        ys.append(torch.einsum("bhpn,bn->bhp", h, c_f[:, t]))
-    y = torch.stack(ys, dim=1)
+    b_f = _as_grouped(B.float(), nheads)
+    c_f = _as_grouped(C.float(), nheads)
+    h = None if state is None else state.float()
+    pieces: list[torch.Tensor] = []
+    for start in range(0, length, chunk_size):
+        end = min(start + chunk_size, length)
+        decay = torch.exp(dt_f[:, start:end] * a_neg)
+        update = dt_f[:, start:end, :, None, None] * x_f[:, start:end, :, :, None] * b_f[:, start:end, :, None, :]
+        hidden = _scan_chunk(decay, update, h)
+        y = torch.einsum("bchpn,bchn->bchp", hidden, c_f[:, start:end])
+        pieces.append(y)
+        h = hidden[:, -1]
+    y = pieces[0] if len(pieces) == 1 else torch.cat(pieces, dim=1)
     y = y + x_f * D.float().view(1, 1, nheads, 1)
+    assert h is not None
     return y.to(dtype=x.dtype), h
 
 
-def _mamba_ssd(
+def pytorch_ssd_step(
     x: torch.Tensor,
     dt: torch.Tensor,
     A: torch.Tensor,
     B: torch.Tensor,
     C: torch.Tensor,
     D: torch.Tensor,
+    state: torch.Tensor,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = False,
+    dt_limit: tuple[float, float] = (0.0, float("inf")),
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """One token. ``x`` is ``(B, H, P)``, ``dt`` is ``(B, H)``, state is ``(B, H, P, N)``."""
+    nheads = x.shape[1]
+    a_neg = _negative_A(A)
+    dt_f = _prepare_dt(dt.float(), dt_bias, dt_softplus, dt_limit)
+    b_f = B.float()
+    c_f = C.float()
+    if b_f.ndim == 2:
+        b_f = b_f.unsqueeze(1).expand(-1, nheads, -1)
+        c_f = c_f.unsqueeze(1).expand(-1, nheads, -1)
+    decay = torch.exp(dt_f * a_neg)
+    h = state.float() * decay[:, :, None, None]
+    h = h + dt_f[:, :, None, None] * x.float()[:, :, :, None] * b_f[:, :, None, :]
+    y = torch.einsum("bhpn,bhn->bhp", h, c_f)
+    y = y + x.float() * D.float().view(1, nheads, 1)
+    return y.to(dtype=x.dtype), h
+
+
+def _mamba_ssd(
+    x: torch.Tensor,
+    dt: torch.Tensor,
+    A_neg: torch.Tensor,
+    B: torch.Tensor,
+    C: torch.Tensor,
+    D: torch.Tensor,
     state: Optional[torch.Tensor],
 ) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    """``dt`` is already bias/softplus/clamped. ``A_neg`` is already negative."""
     if not x.is_cuda:
         return None
     try:
@@ -83,16 +193,12 @@ def _mamba_ssd(
     except Exception:
         return None
     try:
-        # A is stored positive and passed through softplus inside the kernel via dt_bias=None
-        # and a pre-negated log-space parameter. Our reference uses exp(dt * -softplus(A)).
-        # The fused kernel expects A already negative (the Mamba-2 convention).
-        a_neg = -F.softplus(A.float())
-        kwargs = dict(
-            x=x,
-            dt=dt,
-            A=a_neg,
-            B=B.unsqueeze(2),
-            C=C.unsqueeze(2),
+        out = mamba_chunk_scan_combined(
+            x,
+            dt,
+            A_neg,
+            B.unsqueeze(2) if B.ndim == 3 else B,
+            C.unsqueeze(2) if C.ndim == 3 else C,
             chunk_size=64,
             D=D,
             z=None,
@@ -101,12 +207,34 @@ def _mamba_ssd(
             initial_states=state,
             return_final_states=True,
         )
-        out = mamba_chunk_scan_combined(**kwargs)
-        if isinstance(out, tuple):
-            y, final = out
-        else:
+        if not isinstance(out, tuple):
             return None
-        return y, final
+        return out[0], out[1]
+    except Exception:
+        return None
+
+
+def _mamba_step(
+    x: torch.Tensor,
+    dt: torch.Tensor,
+    A_neg: torch.Tensor,
+    B: torch.Tensor,
+    C: torch.Tensor,
+    D: torch.Tensor,
+    state: torch.Tensor,
+) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
+    """Single-token Mamba-2 update. ``x`` is ``(B, H, P)``, ``dt`` is ``(B, H)``."""
+    if not x.is_cuda:
+        return None
+    try:
+        from mamba_ssm.ops.triton.selective_state_update import selective_state_update
+    except Exception:
+        return None
+    try:
+        b = B.unsqueeze(1) if B.ndim == 2 else B
+        c = C.unsqueeze(1) if C.ndim == 2 else C
+        y = selective_state_update(state, x, dt, A_neg, b, c, D=D, z=None, dt_bias=None, dt_softplus=False)
+        return y, state
     except Exception:
         return None
 
@@ -160,15 +288,17 @@ def _probe_backend() -> str:
     B = torch.randn(1, 8, 4, device="cuda", dtype=torch.float32)
     C = torch.randn(1, 8, 4, device="cuda", dtype=torch.float32)
     D = torch.ones(2, device="cuda", dtype=torch.float32)
-    ref, _ = pytorch_ssd(x, dt, A, B, C, D, None)
+    # Sequential reference is the spec the fused kernel is checked against.
+    ref, _ = pytorch_ssd_sequential(x, dt, A, B, C, D, None)
+    a_neg = _negative_A(A)
     if forced in {"auto", "mamba_ssm", "mamba", "mamba2"}:
-        got = _mamba_ssd(x, dt, A, B, C, D, None)
+        got = _mamba_ssd(x, dt, a_neg, B, C, D, None)
         if got is not None and torch.allclose(got[0], ref, rtol=1e-2, atol=1e-2):
             return "mamba_ssm"
     if forced in {"auto", "fla"}:
         b1 = torch.randn(1, 8, 1, device="cuda", dtype=torch.float32)
         c1 = torch.randn(1, 8, 1, device="cuda", dtype=torch.float32)
-        ref1, _ = pytorch_ssd(x, dt, A, b1, c1, D, None)
+        ref1, _ = pytorch_ssd_sequential(x, dt, A, b1, c1, D, None)
         got1 = _fla_ssd(x, dt, A, b1, c1, D, None)
         if got1 is not None and torch.allclose(got1[0], ref1, rtol=1e-2, atol=1e-2):
             return "fla"
@@ -183,17 +313,32 @@ def ssd_scan(
     C: torch.Tensor,
     D: torch.Tensor,
     state: Optional[torch.Tensor] = None,
+    dt_bias: Optional[torch.Tensor] = None,
+    dt_softplus: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     backend = active_ssm_backend()
+    prepared = _prepare_dt(dt.float(), dt_bias, dt_softplus)
+    a_neg = _negative_A(A)
+    if x.shape[1] == 1:
+        x1 = x[:, 0]
+        dt1 = prepared[:, 0]
+        h0 = x.new_zeros(x.shape[0], x.shape[2], x.shape[3], B.shape[-1]) if state is None else state
+        if backend == "mamba_ssm":
+            got = _mamba_step(x1, dt1, a_neg, B[:, 0], C[:, 0], D, h0)
+            if got is not None:
+                y, h = got
+                return y.unsqueeze(1), h
+        y, h = pytorch_ssd_step(x1, dt1, A, B[:, 0], C[:, 0], D, h0)
+        return y.unsqueeze(1), h
     if backend == "mamba_ssm":
-        got = _mamba_ssd(x, dt, A, B, C, D, state)
+        got = _mamba_ssd(x, prepared, a_neg, B, C, D, state)
         if got is not None:
             return got
     elif backend == "fla" and B.shape[-1] == 1:
-        got = _fla_ssd(x, dt, A, B, C, D, state)
+        got = _fla_ssd(x, prepared, A, B, C, D, state)
         if got is not None:
             return got
-    return pytorch_ssd(x, dt, A, B, C, D, state)
+    return pytorch_ssd(x, prepared, A, B, C, D, state)
 
 
 class AttnRing:
@@ -294,8 +439,16 @@ class Mamba2Block(nn.Module):
         x_c = F.silu(x_c)
         batch, length, _ = x_c.shape
         x_h = x_c.view(batch, length, self.nheads, self.headdim)
-        dt_h = F.softplus(dt)
-        y, new_ssm = ssd_scan(x_h, dt_h, self.A_log.float(), B, C, self.D.float(), ssm_state)
+        y, new_ssm = ssd_scan(
+            x_h,
+            dt,
+            self.A_log.float(),
+            B,
+            C,
+            self.D.float(),
+            ssm_state,
+            dt_softplus=True,
+        )
         y = y.reshape(batch, length, self.d_inner) * F.silu(z)
         out = x + self.out_proj(self.dropout(y))
         if use_cache or state is not None:
@@ -334,19 +487,33 @@ def _causal_conv(
 
 
 def _causal_conv1d(x_t, weight, bias, state, width):
+    """Fused conv. Multi-token chunks with a state use ``causal_conv1d_fn(initial_states=...)``."""
     if not x_t.is_cuda or active_ssm_backend() != "mamba_ssm":
         return None
     try:
-        if state is None:
-            from causal_conv1d import causal_conv1d_fn
+        w = weight.squeeze(1)
+        seqlen = x_t.shape[-1]
+        if seqlen == 1 and state is not None:
+            from causal_conv1d import causal_conv1d_update
 
-            y = causal_conv1d_fn(x_t, weight.squeeze(1), bias, activation=None)
-            context = F.pad(x_t, (width - 1, 0))
+            y = causal_conv1d_update(x_t.squeeze(-1), state, w, bias, activation=None)
+            return y.unsqueeze(-1).transpose(1, 2), state
+        from causal_conv1d import causal_conv1d_fn
+
+        out = causal_conv1d_fn(
+            x_t,
+            w,
+            bias,
+            initial_states=state,
+            return_final_states=True,
+            activation=None,
+        )
+        if isinstance(out, tuple):
+            y, new_state = out
+        else:
+            y = out
+            context = x_t if state is None else torch.cat((state, x_t), dim=-1)
             new_state = context[:, :, -(width - 1) :]
-            return y.transpose(1, 2), new_state
-        from causal_conv1d import causal_conv1d_update
-
-        y = causal_conv1d_update(x_t.squeeze(-1), state, weight.squeeze(1), bias, activation=None)
-        return y.unsqueeze(1), state
+        return y.transpose(1, 2), new_state
     except Exception:
         return None
