@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+
+- Decode calls `selective_state_update` with the Mamba-2 step layout (`dt` and `D` expanded over the head dim, `A` expanded over head dim and state). A mismatch warns once. `VIESI_SSM_STRICT=1` raises instead of the PyTorch fallback.
+- Decode state (conv, SSM, sliding-window ring and its scratch buffer) is allocated once and updated in place. `compile_decode` marks those buffers static before `torch.compile(..., mode="reduce-overhead")`.
+- Causal conv runs the fused kernel or the PyTorch conv, not both. Later prefill chunks try FlashAttention when the queries are the suffix of the cached keys.
+- Tests reset the process-global SSM backend cache. A CPU test checks that a long chunked prefill keeps a bounded cache and returns only the requested logits.
+- `configs/fast_e2.yaml` is `fast_e1` with SSM state 32 (138,164,640 parameters). `fast_e1` is unchanged. No 0.3.4 speed number is claimed. The 0.3.3 RTX 4090 tables stay in the README. The design target (parity at 512–8K, at least 10× at 256K–1M) is not a measurement.
+
 ## 0.3.3
 
 - PyTorch SSD reference matches `mamba_chunk_scan_combined`: `dA = exp(dt * A)` and the input term is `dt * x * B`, with the same dt softplus/bias clamp and `D` skip. 0.3.2 dropped `dt` on the input, so the CUDA self-check failed (max error 3.72 versus 0.0085 once `dt` is included) and `mamba_ssm` was never selected.

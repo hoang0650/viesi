@@ -6,6 +6,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 _SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -28,3 +30,13 @@ def _ensure_viesi() -> None:
 
 
 _ensure_viesi()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_ssm_backend():
+    """Keep the process-global SSM backend cache from leaking across tests."""
+    from viesi.model.mamba2_block import reset_ssm_backend_cache
+
+    reset_ssm_backend_cache()
+    yield
+    reset_ssm_backend_cache()
