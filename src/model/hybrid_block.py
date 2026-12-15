@@ -131,7 +131,10 @@ def _flash_sliding(q, k, v, window, dropout):
     except Exception:
         return None
     try:
-        left = -1 if window >= q.shape[-2] else window - 1
+        # ``window - 1`` tokens to the left. Unlimited only for a non-sliding mask.
+        # Lengths may differ: flash aligns a causal mask to the bottom right, which
+        # is the KV-prefix case (queries are the suffix of the keys).
+        left = -1 if window >= 10**8 else max(int(window) - 1, 0)
         out = flash_attn_func(
             q.transpose(1, 2),
             k.transpose(1, 2),
@@ -218,13 +221,15 @@ class MultiHeadLatentAttention(nn.Module):
         klen = k.shape[-2]
         window = self.sliding_window
         dropout = self.dropout_p if self.training else 0.0
-        if q.is_cuda and qlen == klen and q_pos0 == k_pos0:
+        end_aligned = (k_pos0 + klen) == (q_pos0 + qlen)
+        if q.is_cuda and end_aligned:
             flashed = _flash_sliding(q, k, v, window, dropout)
             if flashed is not None:
                 return flashed
-            flexed = _flex_sliding(q, k, v, window)
-            if flexed is not None:
-                return flexed
+            if qlen == klen and q_pos0 == k_pos0:
+                flexed = _flex_sliding(q, k, v, window)
+                if flexed is not None:
+                    return flexed
         full_causal = k_pos0 == 0 and q_pos0 == 0 and qlen == klen and window >= qlen
         if full_causal:
             return F.scaled_dot_product_attention(q, k, v, dropout_p=dropout, is_causal=True)

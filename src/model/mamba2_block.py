@@ -10,6 +10,7 @@ what CPU CI executes.
 from __future__ import annotations
 
 import os
+import warnings
 from typing import Optional
 
 import torch
@@ -19,6 +20,8 @@ import torch.nn.functional as F
 from .bitlinear import BitLinear
 
 _BACKEND: Optional[str] = None
+_STEP_WARNED = False
+STEP_KERNEL_HITS = 0
 
 
 def active_ssm_backend() -> str:
@@ -30,8 +33,53 @@ def active_ssm_backend() -> str:
 
 
 def reset_ssm_backend_cache() -> None:
-    global _BACKEND
+    global _BACKEND, _STEP_WARNED, STEP_KERNEL_HITS
     _BACKEND = None
+    _STEP_WARNED = False
+    STEP_KERNEL_HITS = 0
+
+
+def _strict_ssm() -> bool:
+    return os.environ.get("VIESI_SSM_STRICT", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _note_step_failure(exc: BaseException) -> None:
+    """Warn once. ``VIESI_SSM_STRICT=1`` raises instead of falling back."""
+    global _STEP_WARNED
+    message = f"selective_state_update was not used ({exc}). Decode is using the PyTorch step."
+    if not _STEP_WARNED:
+        _STEP_WARNED = True
+        warnings.warn(message, RuntimeWarning, stacklevel=3)
+    if _strict_ssm():
+        raise RuntimeError(message) from exc
+
+
+def _expand_mamba2_step_args(
+    x: torch.Tensor,
+    dt: torch.Tensor,
+    A_neg: torch.Tensor,
+    B: torch.Tensor,
+    C: torch.Tensor,
+    D: torch.Tensor,
+    d_state: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Layouts from ``mamba_ssm`` ``Mamba2.step`` (ngroups=1, dt already prepared).
+
+    ``x`` is ``(B, nheads, headdim)``. ``dt`` becomes ``(B, nheads, headdim)`` by a
+    stride-0 expand (``tie_hdim``). ``A`` becomes ``(nheads, headdim, d_state)``.
+    ``B`` and ``C`` become ``(B, ngroups, d_state)``. ``D`` becomes ``(nheads, headdim)``.
+    """
+    nheads, headdim = x.shape[1], x.shape[2]
+    dt_k = dt if dt.ndim == 3 else dt.unsqueeze(-1).expand(-1, -1, headdim)
+    A_k = A_neg.reshape(nheads, 1, 1).expand(nheads, headdim, d_state)
+    D_k = D.reshape(nheads, 1).expand(nheads, headdim)
+    if B.ndim == 2:
+        B_k = B.unsqueeze(1)
+        C_k = C.unsqueeze(1)
+    else:
+        B_k = B
+        C_k = C
+    return dt_k, A_k, B_k, C_k, D_k
 
 
 def _prepare_dt(
@@ -158,6 +206,7 @@ def pytorch_ssd_step(
     dt_bias: Optional[torch.Tensor] = None,
     dt_softplus: bool = False,
     dt_limit: tuple[float, float] = (0.0, float("inf")),
+    inplace: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """One token. ``x`` is ``(B, H, P)``, ``dt`` is ``(B, H)``, state is ``(B, H, P, N)``."""
     nheads = x.shape[1]
@@ -173,6 +222,9 @@ def pytorch_ssd_step(
     h = h + dt_f[:, :, None, None] * x.float()[:, :, :, None] * b_f[:, :, None, :]
     y = torch.einsum("bhpn,bhn->bhp", h, c_f)
     y = y + x.float() * D.float().view(1, nheads, 1)
+    if inplace:
+        state.copy_(h.to(dtype=state.dtype))
+        h = state
     return y.to(dtype=x.dtype), h
 
 
@@ -223,20 +275,35 @@ def _mamba_step(
     D: torch.Tensor,
     state: torch.Tensor,
 ) -> Optional[tuple[torch.Tensor, torch.Tensor]]:
-    """Single-token Mamba-2 update. ``x`` is ``(B, H, P)``, ``dt`` is ``(B, H)``."""
+    """Single-token Mamba-2 update. ``dt`` is already bias/softplus/clamped, shape ``(B, H)``."""
+    global STEP_KERNEL_HITS
     if not x.is_cuda:
         return None
     try:
         from mamba_ssm.ops.triton.selective_state_update import selective_state_update
-    except Exception:
+    except Exception as exc:
+        _note_step_failure(exc)
         return None
     try:
-        b = B.unsqueeze(1) if B.ndim == 2 else B
-        c = C.unsqueeze(1) if C.ndim == 2 else C
-        y = selective_state_update(state, x, dt, A_neg, b, c, D=D, z=None, dt_bias=None, dt_softplus=False)
-        return y, state
-    except Exception:
+        dt_k, A_k, B_k, C_k, D_k = _expand_mamba2_step_args(x, dt, A_neg, B, C, D, state.shape[-1])
+        # dt is already prepared, so the kernel must not softplus it again.
+        y = selective_state_update(
+            state,
+            x,
+            dt_k,
+            A_k,
+            B_k,
+            C_k,
+            D=D_k,
+            z=None,
+            dt_bias=None,
+            dt_softplus=False,
+        )
+    except Exception as exc:
+        _note_step_failure(exc)
         return None
+    STEP_KERNEL_HITS += 1
+    return y, state
 
 
 def _fla_ssd(
@@ -328,7 +395,7 @@ def ssd_scan(
             if got is not None:
                 y, h = got
                 return y.unsqueeze(1), h
-        y, h = pytorch_ssd_step(x1, dt1, A, B[:, 0], C[:, 0], D, h0)
+        y, h = pytorch_ssd_step(x1, dt1, A, B[:, 0], C[:, 0], D, h0, inplace=True)
         return y.unsqueeze(1), h
     if backend == "mamba_ssm":
         got = _mamba_ssd(x, prepared, a_neg, B, C, D, state)
@@ -342,15 +409,21 @@ def ssd_scan(
 
 
 class AttnRing:
-    """Fixed ``(batch, window, latent)`` KV ring. ``length`` is a host counter, not a GPU read."""
+    """Fixed ``(batch, window, latent)`` KV ring. ``length`` is a host counter, not a GPU read.
 
-    def __init__(self, latent: torch.Tensor, length: int = 0) -> None:
+    The buffer and a scratch tensor are allocated once. Appends copy into that
+    storage, including when the window is full, so decode does not allocate.
+    """
+
+    def __init__(self, latent: torch.Tensor, length: int = 0, scratch: Optional[torch.Tensor] = None) -> None:
         self.latent = latent
         self.length = length
+        self.scratch = scratch
 
     @classmethod
     def allocate(cls, batch: int, window: int, latent_dim: int, device, dtype) -> "AttnRing":
-        return cls(torch.zeros(batch, window, latent_dim, device=device, dtype=dtype), 0)
+        latent = torch.zeros(batch, window, latent_dim, device=device, dtype=dtype)
+        return cls(latent, 0, torch.empty_like(latent))
 
     def valid(self) -> torch.Tensor:
         if self.length <= 0:
@@ -360,18 +433,21 @@ class AttnRing:
     def append(self, new: torch.Tensor) -> None:
         window = self.latent.shape[1]
         step = new.shape[1]
+        if self.scratch is None:
+            self.scratch = torch.empty_like(self.latent)
         if step >= window:
             self.latent.copy_(new[:, -window:])
             self.length = window
             return
         if self.length + step <= window:
-            self.latent[:, self.length : self.length + step] = new
+            self.latent[:, self.length : self.length + step].copy_(new)
             self.length += step
             return
         keep = window - step
         if keep > 0:
-            self.latent[:, :keep] = self.latent[:, self.length - keep : self.length].clone()
-        self.latent[:, keep:] = new
+            self.scratch[:, :keep].copy_(self.latent[:, self.length - keep : self.length])
+            self.latent[:, :keep].copy_(self.scratch[:, :keep])
+        self.latent[:, keep : keep + step].copy_(new)
         self.length = window
 
 
@@ -451,9 +527,15 @@ class Mamba2Block(nn.Module):
         )
         y = y.reshape(batch, length, self.d_inner) * F.silu(z)
         out = x + self.out_proj(self.dropout(y))
-        if use_cache or state is not None:
+        if not use_cache and state is None:
+            return out
+        if state is None:
             return out, (new_conv.detach(), new_ssm.detach())
-        return out
+        conv_out = new_conv if new_conv is state[0] else new_conv.detach()
+        ssm_out = new_ssm if new_ssm is state[1] else new_ssm.detach()
+        if conv_out is state[0] and ssm_out is state[1]:
+            return out, state
+        return out, (conv_out, ssm_out)
 
 
 def _fit_headdim(d_inner: int, requested: int) -> int:
@@ -465,7 +547,7 @@ def _fit_headdim(d_inner: int, requested: int) -> int:
     return 1
 
 
-def _causal_conv(
+def _pytorch_causal_conv(
     x: torch.Tensor,
     weight: torch.Tensor,
     bias: torch.Tensor,
@@ -476,14 +558,33 @@ def _causal_conv(
     x_t = x.transpose(1, 2)
     if state is None:
         context = F.pad(x_t, (width - 1, 0))
-    else:
-        context = torch.cat((state.to(dtype=x.dtype), x_t), dim=-1)
+        y = F.conv1d(context, weight, bias, groups=x_t.shape[1])
+        return y.transpose(1, 2), context[:, :, -(width - 1) :].contiguous()
+    context = torch.cat((state.to(dtype=x.dtype), x_t), dim=-1)
     y = F.conv1d(context, weight, bias, groups=x_t.shape[1])
-    new_state = context[:, :, -(width - 1) :].contiguous()
+    # Clone before copy_: the tail aliases ``state``.
+    tail = context[:, :, -(width - 1) :].clone()
+    if state.shape == tail.shape and state.dtype == tail.dtype:
+        state.copy_(tail)
+        new_state = state
+    else:
+        new_state = tail
+    return y.transpose(1, 2), new_state
+
+
+def _causal_conv(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor,
+    state: Optional[torch.Tensor],
+    width: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """One conv implementation. The fused kernel is not run on top of the PyTorch conv."""
+    x_t = x.transpose(1, 2)
     fused = _causal_conv1d(x_t, weight, bias, state, width)
     if fused is not None:
         return fused
-    return y.transpose(1, 2), new_state
+    return _pytorch_causal_conv(x, weight, bias, state, width)
 
 
 def _causal_conv1d(x_t, weight, bias, state, width):
@@ -513,7 +614,10 @@ def _causal_conv1d(x_t, weight, bias, state, width):
         else:
             y = out
             context = x_t if state is None else torch.cat((state, x_t), dim=-1)
-            new_state = context[:, :, -(width - 1) :]
+            new_state = context[:, :, -(width - 1) :].contiguous()
+        if state is not None and new_state is not state and state.shape == new_state.shape:
+            state.copy_(new_state)
+            new_state = state
         return y.transpose(1, 2), new_state
     except Exception:
         return None

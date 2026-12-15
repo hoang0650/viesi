@@ -261,7 +261,12 @@ class ViesiModel(nn.Module):
         cache: Optional[ViesiCache] = None,
         carry_state: Optional[torch.Tensor] = None,
     ) -> ViesiOutput:
-        """Run the prompt in chunks so activations stay O(chunk), carrying SSM and window state."""
+        """Run the prompt in chunks so activations stay O(chunk), carrying SSM and window state.
+
+        Sequences no longer than the chunk size run as one forward. Only the last chunk
+        materializes ``num_logits_to_keep`` logits (generate uses 1). Nothing else in
+        this loop is stored per token.
+        """
         size = self.config.prefill_chunk_size if chunk_size is None else chunk_size
         length = input_ids.shape[1]
         if size is None or size <= 0 or length <= size:
@@ -308,21 +313,29 @@ class ViesiModel(nn.Module):
         anchor_ref = h
         total_aux = torch.zeros((), device=h.device, dtype=torch.float32)
         skip_rates = []
-        new_hybrid: List[Optional[torch.Tensor]] = []
-        new_scores: List[Optional[torch.Tensor]] = []
+        n_layers_now = len(self.layers)
+        if use_cache and cache is not None:
+            hybrid_slots = cache.hybrid
+            score_slots = cache.mod_scores
+        elif use_cache:
+            hybrid_slots = [None] * n_layers_now
+            score_slots = [None] * n_layers_now
+        else:
+            hybrid_slots = None
+            score_slots = None
         ckpt = self.gradient_checkpointing and self.training and not use_cache
 
         for i, layer in enumerate(self.layers):
-            past_h = None if cache is None else cache.hybrid[i]
-            past_s = None if cache is None else cache.mod_scores[i]
+            past_h = None if hybrid_slots is None else hybrid_slots[i]
+            past_s = None if score_slots is None else score_slots[i]
             if ckpt:
                 h = checkpoint(layer["hybrid"], h, use_reentrant=False)
                 mm_out = layer["mod_moe"](h)
             elif use_cache:
                 h, present_h = layer["hybrid"](h, cache=past_h, use_cache=True)
                 mm_out = layer["mod_moe"](h, score_cache=past_s, use_cache=True)
-                new_hybrid.append(present_h)
-                new_scores.append(mm_out.mod_scores)
+                hybrid_slots[i] = present_h
+                score_slots[i] = mm_out.mod_scores
             else:
                 h = layer["hybrid"](h)
                 mm_out = layer["mod_moe"](h)
@@ -385,7 +398,11 @@ class ViesiModel(nn.Module):
 
         out_cache = None
         if use_cache:
-            out_cache = ViesiCache(hybrid=new_hybrid, mod_scores=new_scores, anchor_scores=anchor_scores)
+            if cache is None:
+                out_cache = ViesiCache(hybrid=hybrid_slots, mod_scores=score_slots, anchor_scores=anchor_scores)
+            else:
+                cache.anchor_scores = anchor_scores
+                out_cache = cache
         return ViesiOutput(
             logits=logits,
             loss=loss,
@@ -399,6 +416,34 @@ class ViesiModel(nn.Module):
             cache=out_cache,
             depth_output=depth_out,
         )
+
+
+def mark_cache_static(cache: Optional[ViesiCache]) -> None:
+    """Tell ``torch.compile`` that cache storage is fixed, so decode can capture a CUDA graph."""
+    if cache is None:
+        return
+    try:
+        from torch._dynamo import mark_static_address
+    except Exception:
+        return
+
+    def visit(obj: object) -> None:
+        if torch.is_tensor(obj):
+            mark_static_address(obj)
+            return
+        if isinstance(obj, (tuple, list)):
+            for part in obj:
+                visit(part)
+            return
+        latent = getattr(obj, "latent", None)
+        scratch = getattr(obj, "scratch", None)
+        if torch.is_tensor(latent):
+            mark_static_address(latent)
+        if torch.is_tensor(scratch):
+            mark_static_address(scratch)
+
+    for item in cache.hybrid:
+        visit(item)
 
 
 class ViesiClient:
@@ -539,9 +584,14 @@ class ViesiClient:
             if out.early_exit_rate is not None:
                 exits.append(out.early_exit_rate.detach())
             next_tok = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
-            pieces = [next_tok]
             cache = out.cache
-            for _ in range(max(0, max_new_tokens - 1)):
+            if compile_decode and use_cache:
+                mark_cache_static(cache)
+            new_tokens = None
+            if max_new_tokens > 0:
+                new_tokens = torch.empty(ids.shape[0], max_new_tokens, dtype=ids.dtype, device=ids.device)
+                new_tokens[:, 0] = next_tok[:, 0]
+            for step_i in range(1, max(0, max_new_tokens)):
                 if use_cache and cache is not None:
                     out = step(next_tok, cache)
                     cache = out.cache
@@ -553,12 +603,11 @@ class ViesiClient:
                 if out.early_exit_rate is not None:
                     exits.append(out.early_exit_rate.detach())
                 next_tok = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
-                pieces.append(next_tok)
+                new_tokens[:, step_i] = next_tok[:, 0]
             if max_new_tokens <= 0:
                 generated = ids
                 last_carry = prompt_carry
             else:
-                new_tokens = torch.cat(pieces[:max_new_tokens], dim=1)
                 generated = torch.cat((input_ids.to(self.device), new_tokens), dim=1)
                 last_carry = out.carry_state
                 if last_carry is not None and last_carry.ndim == 3 and last_carry.shape[1] != 1:

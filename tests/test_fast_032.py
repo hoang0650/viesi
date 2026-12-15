@@ -43,7 +43,8 @@ def _fast_tiny() -> ViesiModel:
     return ViesiModel(cfg).eval()
 
 
-def test_last_token_logits_shape_and_backend_on_cpu() -> None:
+def test_last_token_logits_shape_and_backend_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VIESI_SSM_BACKEND", "pytorch")
     reset_ssm_backend_cache()
     model = _fast_tiny()
     ids = torch.randint(0, 40, (2, 6))

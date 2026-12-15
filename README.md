@@ -32,6 +32,7 @@ viesi/
 │   ├── balanced.yaml
 │   ├── fast.yaml
 │   ├── fast_e1.yaml
+│   ├── fast_e2.yaml
 │   ├── formal_verification.yaml
 │   ├── long_context.yaml
 │   └── reasoning.yaml
@@ -71,7 +72,8 @@ viesi/
 * **`long_context.yaml`:** Prioritize speed and memory for long contexts (`max_loops: 2`, more relaxed early exit threshold, `anchor_trigger_rate_target: 0.15`, `mod_keep_ratio: 0.60`).
 * **`reasoning.yaml`:** Increase the maximum number of iterations (`max_loops: 5`), tighter convergence threshold, `weight_bits: 4` and a higher anchor activation rate (`0.70`).
 * **`formal_verification.yaml`:** Tighten verification at every step (`max_loops: 6`, `verifier_loss_weight: 0.20`, `weight_bits: 8`, `latent_carry_over: false` to avoid state drift between separate problems).
-* **`fast.yaml` / `fast_e1.yaml` (0.3.3):** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the ~139M (138,852,768 parameter) variant used for a matched Llama comparison. `static_kv_cache` is on and `prefill_chunk_size` is 4096.
+* **`fast.yaml` / `fast_e1.yaml`:** Inference profiles. Mixture-of-Depths, Mixture-of-Experts, recurrent depth, the verifier, and BitLinear activation quantization are off. SSM layers are Mamba-2 (expand 2, state 64, head dim 64) plus a dense SwiGLU. `fast_e1` is the 138,852,768-parameter variant used for the 0.3.3 Llama comparison. `static_kv_cache` is on and `prefill_chunk_size` is 4096.
+* **`fast_e2.yaml`:** Same layout as `fast_e1` with SSM state 32 instead of 64 (138,164,640 parameters, within 2% of `fast_e1`). It is not benchmarked.
 
 ---
 
@@ -79,16 +81,16 @@ viesi/
 
 ### Step 1: Environment setup
 
-Package version **0.3.3**:
+Package version **0.3.4**:
 
 ```bash
-pip install viesi==0.3.3
+pip install viesi==0.3.4
 ```
 
 The base install is PyTorch and PyYAML only, so CPU tests do not need CUDA kernels. On Linux with CUDA, the optional extra pulls in `mamba-ssm`, `causal-conv1d`, `flash-linear-attention`, and `flash-attn`:
 
 ```bash
-pip install 'viesi[fast]==0.3.3'
+pip install 'viesi[fast]==0.3.4'
 ```
 
 For a checkout of this repo, `pip install -e .` or `pip install -e '.[fast]'` instead of the pinned release. `transformers` and `safetensors` are only needed for Hugging Face export (`pip install 'viesi[hf]'`). PQC signing falls back when `liboqs` is not installed.
@@ -132,13 +134,13 @@ The `export/viesi-hf` directory will contain `config.json`, the weights file (`m
 
 ---
 
-## 5. Fast inference path (0.3.3)
+## 5. Fast inference path (0.3.4)
 
 `configs/fast.yaml` and `configs/fast_e1.yaml` are the inference profiles. Older profiles (`balanced`, `long_context`, `reasoning`, `formal_verification`) still build the diagonal SSM, MoD/MoE, and recurrent depth.
 
 `model.ssm_backend` is the kernel that passed a one-time CUDA check against the PyTorch reference:
 
-- `mamba_ssm` — `mamba_chunk_scan_combined` for prefill. On the 0.3.3 GPU run the single-step `selective_state_update` call was not selected, so decode used the PyTorch step (see Known issues)
+- `mamba_ssm` — `mamba_chunk_scan_combined` for prefill, and `selective_state_update` for a single token when that call matches the Mamba-2 step layout. A failure is warned once. `VIESI_SSM_STRICT=1` raises instead of using the PyTorch step
 - `fla` — flash-linear-attention, only if that same check passes (state size 1)
 - `pytorch` — what CPU and a missing or mismatched kernel use
 
@@ -163,11 +165,24 @@ print(tuple(prefill.logits.shape))  # (1, 1, vocab)
 out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
 ```
 
-`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")`. On the 0.3.3 GPU run that path was slower than eager and errored at long context (Known issues). `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position.
+`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. Whether that capture is faster than eager has not been measured for 0.3.4. On 0.3.3 the same flag was slower than eager and errored at long context.
 
 Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
 
-`benchmarks/fair_bench.py` is the measurement script. The numbers below are from a separate RTX 4090 run of PyPI `viesi==0.3.3` (`fast_e1`), not from a claim baked into the package.
+`benchmarks/fair_bench.py` is the measurement script. The numbers in the next section are from the RTX 4090 run of PyPI `viesi==0.3.3` (`fast_e1`). **0.3.4 has not been benchmarked.**
+
+### Long-context memory (`fast_e1`)
+
+`fast_e1` keeps memory flat in sequence length aside from the input ids:
+
+- 2 of 16 layers are sliding-window attention (every 8th layer). The KV cache is a static ring of 512 latent vectors (`latent_dim` 128), plus one scratch buffer of that same shape. It does not grow with the prompt.
+- The other 14 layers are Mamba-2. The conv state is width 3 and the SSM state is `(batch, heads, 64, 64)`. Neither depends on length.
+- `prefill` uses chunks of 4096. A prompt no longer than one chunk is a single forward. Only the last chunk builds logits, and only `num_logits_to_keep` positions (1 in `generate`).
+- Mixture-of-Depths, Mixture-of-Experts, and recurrent depth are off, so there is no score history or carry that grows with the prompt.
+
+A 256K, 512K, or 1M prompt uses that same cache. The input ids and the current chunk are the parts that grow with length. A CPU test checks the bound on a tiny model. It does not measure tokens per second, and this release has no 24 GB run at those lengths.
+
+The design target for 0.3.4 is parity or better than a same-size Transformer at 512–8K, and at least a 10× speed advantage at 256K–1M for both prefill and decode. That target is not a measured result.
 
 ## 6. Benchmarks (0.3.3, RTX 4090)
 
@@ -245,15 +260,17 @@ Llama at those points, for context: static compiled 247.7 / 1914.0 (4K), 41.6 / 
 - GPT-2 is an HF `GPT2LMHeadModel` (sdpa) with an enlarged position table, 131,328 × 768 (100,859,904 parameters, about 192 MB of the GPT-2 memory figures). It was built at 1,024 positions and then the table was swapped in, because the stock mask buffer is about 17 GB per layer at 128K.
 - GPT-2 ran on a second pod. Llama prefill on that pod matches the first pod within 1% from 8K to 128K, and is about 40% slower at 512 and 2K, so the GPT-2 short-context numbers are, if anything, pessimistic. The VIESI re-run on that second pod is not used here.
 
-## 7. Known issues (0.3.3)
+## 7. 0.3.3 issues addressed in 0.3.4
 
-These are the five bugs left after the RTX 4090 run. They are not fixed in this change.
+The 0.3.3 RTX 4090 run left five bugs. 0.3.4 changes the code as follows. None of these have a new speed measurement.
 
-1. **Single-step decode kernel never runs.** `selective_state_update` is called with `dt` shaped `(B, H)`, `A` shaped `(H,)`, and `D` shaped `(H,)`. `mamba-ssm` expects `dt.shape == x.shape`, that is `(B, H, P)`. The error is swallowed and every step falls back to `pytorch_ssd_step` (224 of 224 calls in the check).
-2. **`torch.compile(..., mode="reduce-overhead")` on `decode_one_token` is broken.** CUDA graphs are skipped because the conv cache is updated in place, so the path is slower than eager (12.8 vs 67.9 tok/s at 4K batch 1). At 32K batch 8 and at 128K it errors because a CUDA-graph output is overwritten on the next replay.
-3. **Causal conv runs twice.** The PyTorch conv (and its pad or concat) runs in every layer, then the fused kernel runs and the PyTorch result is discarded.
-4. **Later prefill chunks miss FlashAttention.** At 8K the probe recorded 2 flash sliding-window calls and 2 blocked calls.
-5. **Backend cache leaks between tests.** `test_last_token_logits_shape_and_backend_on_cpu` expects `pytorch` and can read a process-global cache left as `mamba_ssm` by an earlier CUDA test. The GPU run was 21 passed, 1 failed.
+1. **Single-step kernel layout.** `selective_state_update` is called the way `Mamba2.step` calls it: `x` is `(B, nheads, headdim)`, `dt` is expanded to `(B, nheads, headdim)`, `A` to `(nheads, headdim, d_state)`, `B` and `C` to `(B, ngroups, d_state)`, and `D` to `(nheads, headdim)`. A failure warns once. `VIESI_SSM_STRICT=1` raises. A CUDA test checks that the kernel path is taken when `mamba_ssm` is installed.
+2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead")`. A CUDA test checks that compiled and eager decode logits match.
+3. **One conv per layer.** The fused causal conv is used when it succeeds. The PyTorch conv runs only as the fallback.
+4. **Flash attention with a KV prefix.** A chunk whose queries are the suffix of the keys uses `flash_attn_func` with a causal window, including chunks after the first. SDPA remains the fallback.
+5. **Test isolation.** An autouse fixture resets the process-global SSM backend cache, and the CPU backend test forces `VIESI_SSM_BACKEND=pytorch`.
+
+`configs/fast_e2.yaml` lowers the SSM state from 64 to 32 (138,164,640 parameters) and leaves the attention pattern, window, and chunk size alone. It is an unbenchmarked option. `fast_e1` is unchanged and is the config behind the 0.3.3 tables.
 
 ## 8. Working guidelines for programming agents (Codex, Grokbot, ...)
 
