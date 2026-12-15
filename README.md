@@ -24,7 +24,8 @@ viesi/
 │   └── fair_bench.py
 ├── docs/
 │   └── benchmarks/
-│       └── v036_speed_memory.png
+│       ├── v036_speed_memory.png
+│       └── v036_rh_ablation.png
 ├── configs/
 │   ├── balanced.yaml
 │   ├── fast.yaml
@@ -314,9 +315,9 @@ These three showed up while measuring 0.3.6. 0.3.7 changes the code for each of 
 2. **Zeta init fails on GPU.** `init_mamba2_zeta_` raised "Expected all tensors to be on the same device" if the model was already on CUDA. 0.3.7 moves the spacing vector onto each parameter's device first.
 3. **Zeta RoPE table is too short past 512 positions.** Tables built as `sliding_window + 1` (513) indexed out of bounds for a training forward at sequence 1024 and for prefill past 512. 0.3.7 grows the table to the positions that call uses. The flag still defaults off.
 
-## 7. 0.3.3 issues addressed in 0.3.4
+## 6. Riemann (RH-inspired) priors ablation
 
-The 0.3.3 run left five bugs. 0.3.4 changes the code as follows. Current speed and memory are the 0.3.6 benchmark section.
+Optional priors in `viesi.reasoning`, measured on an RTX 4090 with VIESI 0.3.6. Training is wikitext-103 for 3,000 steps, seeds 0 and 1. Each cell is the mean of the two seeds; the seeds are in parentheses. Every RH flag still defaults off.
 
 1. **Single-step kernel layout.** `selective_state_update` is called the way `Mamba2.step` calls it: `x` is `(B, nheads, headdim)`, `dt` is expanded to `(B, nheads, headdim)`, `A` to `(nheads, headdim, d_state)`, `B` and `C` to `(B, ngroups, d_state)`, and `D` to `(nheads, headdim)`. A failure warns once. `VIESI_SSM_STRICT=1` raises. A CUDA test checks that the kernel path is taken when `mamba_ssm` is installed.
 2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead", fullgraph=True)`. A CUDA test checks that compiled and eager decode logits match.
@@ -324,9 +325,20 @@ The 0.3.3 run left five bugs. 0.3.4 changes the code as follows. Current speed a
 4. **Flash attention with a KV prefix.** A chunk whose queries are the suffix of the keys uses `flash_attn_func` with a causal window, including chunks after the first. SDPA remains the fallback.
 5. **Test isolation.** An autouse fixture resets the process-global SSM backend cache, and the CPU backend test forces `VIESI_SSM_BACKEND=pytorch`.
 
-`configs/fast_e2.yaml` lowers the SSM state from 64 to 32 and leaves the attention pattern, window, and chunk size alone. Both configs are in the 0.3.6 benchmark.
+| Variant | Features | Val ppl | Throughput |
+|---|---|---:|---:|
+| V0 | all RH off | 34.58 (34.66 / 34.49) | 60.3K (60,292 / 60,365) |
+| V1 | zeta RoPE + zeta Mamba-2 init | 35.50 (35.60 / 35.39) | 59.7K (59,697 / 59,753) |
+| V2 | V1 + GUE log-gas loss | 36.06 (36.05 / 36.08) | 55.9K (55,654 / 56,056) |
+| V3 | V2 + verifiable depth + 1/2 contraction | 36.14 (36.15 / 36.14) | 48.5K (48,416 / 48,546) |
 
-## 8. Working guidelines for programming agents (Codex, Grokbot, ...)
+Eager decode at 4K batch 1, tok/s: off 78.9, V1 69.5, V2 71.7, V3 59.4.
+
+Peak memory at 128K prefill: off 373 MB, V1 783 MB, V2 1,009 MB, V3 1,033 MB. The V1–V3 figures are higher partly because of an oversized RoPE table workaround needed in 0.3.6. That workaround is fixed in 0.3.7, and this ablation was not re-run after the fix.
+
+At this small scale and short training, every RH variant is worse than V0 on both perplexity (+2.7% to +4.5%) and throughput (up to −20%). The features stay off by default. They are priors inspired by the spacing of zeta zeros. The Riemann hypothesis is unproven, and a longer training run was not tested.
+
+## 7. Working guidelines for programming agents (Codex, Grokbot, ...)
 
 1. **Pre-fix check:** Review the directory structure, YAML configuration, and relevant tests before modifying the source code.
 2. **Maintain shape & contract:** All model blocks must preserve the dimensions `[batch, seq_len, hidden_dim]` for hidden tensors and return all required telemetry/loss fields.
