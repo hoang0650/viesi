@@ -34,10 +34,12 @@ def active_ssm_backend() -> str:
 
 
 def reset_ssm_backend_cache() -> None:
-    global _BACKEND, _STEP_WARNED, STEP_KERNEL_HITS
+    global _BACKEND, _STEP_WARNED, STEP_KERNEL_HITS, _FUSED_NORM_OK, FUSED_NORM_HITS
     _BACKEND = None
     _STEP_WARNED = False
     STEP_KERNEL_HITS = 0
+    _FUSED_NORM_OK = True
+    FUSED_NORM_HITS = 0
 
 
 def _strict_ssm() -> bool:
@@ -528,16 +530,44 @@ class AttnRing:
         self.length = window
 
 
+_FUSED_NORM_OK = True
+FUSED_NORM_HITS = 0
+
+
+def rms_norm_eps(norm: nn.RMSNorm, x: torch.Tensor) -> float:
+    """``nn.RMSNorm(d)`` leaves ``eps`` as None. Never pass that into Triton."""
+    eps = norm.eps if norm.eps is not None else torch.finfo(x.dtype).eps
+    return float(eps)
+
+
 def fused_rms_norm(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
-    """Triton RMSNorm on CUDA inference. Same formula as ``nn.RMSNorm``; residual stays a separate add."""
-    if (not x.is_cuda) or torch.is_grad_enabled():
+    """Triton RMSNorm on CUDA inference. Same formula as ``nn.RMSNorm``; residual stays a separate add.
+
+    A failed Triton call disables the fused path for the rest of the process. ``VIESI_SSM_STRICT=1`` raises.
+    """
+    global _FUSED_NORM_OK
+    if (not _FUSED_NORM_OK) or (not x.is_cuda) or torch.is_grad_enabled():
         return norm(x)
+    return _fused_rms_norm_cuda(x, norm)
+
+
+def _fused_rms_norm_cuda(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
+    global _FUSED_NORM_OK, FUSED_NORM_HITS
+    if not _FUSED_NORM_OK:
+        return norm(x)
+    eps = rms_norm_eps(norm, x)
     try:
         from mamba_ssm.ops.triton.layer_norm import rms_norm_fn
 
-        return rms_norm_fn(x, norm.weight, None, eps=norm.eps)
-    except Exception:
+        out = rms_norm_fn(x, norm.weight, None, eps=eps)
+    except Exception as exc:
+        _FUSED_NORM_OK = False
+        if _strict_ssm():
+            raise RuntimeError(f"fused RMSNorm failed: {exc}") from exc
+        warnings.warn(f"fused RMSNorm disabled after one failure: {exc}", RuntimeWarning, stacklevel=2)
         return norm(x)
+    FUSED_NORM_HITS += 1
+    return out
 
 
 class Mamba2Block(nn.Module):
@@ -579,7 +609,7 @@ class Mamba2Block(nn.Module):
             else nn.Linear(i, o, bias=bias)
         )
         d_in = 2 * self.d_inner + 2 * d_state + self.nheads
-        self.norm = nn.RMSNorm(d_model)
+        self.norm = nn.RMSNorm(d_model, eps=1e-6)
         self.in_proj = proj(d_model, d_in, False)
         self.conv_weight = nn.Parameter(torch.empty(self.d_inner, 1, d_conv))
         self.conv_bias = nn.Parameter(torch.zeros(self.d_inner))
