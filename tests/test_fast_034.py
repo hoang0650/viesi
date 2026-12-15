@@ -75,13 +75,14 @@ def test_mamba2_step_layouts() -> None:
     B = torch.zeros(2, 5)
     C = torch.zeros(2, 5)
     D = torch.ones(3)
-    dt_k, A_k, B_k, C_k, D_k = _expand_mamba2_step_args(x, dt, A, B, C, D, 5)
+    dt_k, A_k, B_k, C_k, D_k, bias_k = _expand_mamba2_step_args(x, dt, A, B, C, D, 5, torch.zeros(3))
     assert dt_k.shape == (2, 3, 4)
     assert A_k.shape == (3, 4, 5)
     assert B_k.shape == (2, 1, 5)
     assert C_k.shape == (2, 1, 5)
     assert D_k.shape == (3, 4)
-    assert dt_k.stride(-1) == 0
+    assert bias_k.shape == (3, 4)
+    assert dt_k.stride(-1) == 0 and bias_k.stride(-1) == 0
     assert A_k.stride(1) == 0 and A_k.stride(2) == 0
 
 
@@ -166,12 +167,65 @@ def test_fast_e2_stays_near_fast_e1_params() -> None:
     e2 = ViesiModel(ViesiConfig.from_yaml("configs/fast_e2.yaml"))
     n1 = sum(p.numel() for p in e1.parameters())
     n2 = sum(p.numel() for p in e2.parameters())
-    assert n1 == 138_852_768
+    bias = sum(p.numel() for name, p in e1.named_parameters() if name.endswith("dt_bias"))
+    assert bias > 0
+    assert n1 - bias == 138_852_768
     assert abs(n2 - n1) / n1 <= 0.02
     assert e2.config.ssm_d_state == 32
     assert e2.config.static_kv_cache is True
     assert e2.config.sliding_window == 512
     assert e2.config.prefill_chunk_size == 4096
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_kernel_step_matches_pytorch_and_is_used() -> None:
+    try:
+        from mamba_ssm.ops.triton.selective_state_update import selective_state_update  # noqa: F401
+    except Exception:
+        pytest.skip("mamba_ssm is not installed")
+    from viesi.model.mamba2_block import _mamba_step, _negative_A, pytorch_ssd_step
+
+    torch.manual_seed(0)
+    batch, heads, headdim, d_state = 2, 4, 8, 4
+    x = torch.randn(batch, heads, headdim, device="cuda")
+    dt = torch.randn(batch, heads, device="cuda")
+    A = torch.rand(heads, device="cuda") + 0.1
+    B = torch.randn(batch, d_state, device="cuda")
+    C = torch.randn(batch, d_state, device="cuda")
+    D = torch.ones(heads, device="cuda")
+    bias = torch.randn(heads, device="cuda") * 0.01
+    state = torch.randn(batch, heads, headdim, d_state, device="cuda")
+    y_ref, h_ref = pytorch_ssd_step(
+        x, dt, A, B, C, D, state.clone(), dt_bias=bias, dt_softplus=True, inplace=False
+    )
+    reset_ssm_backend_cache()
+    y_k, h_k = _mamba_step(x, dt, _negative_A(A), B, C, D, state.clone(), dt_bias=bias, dt_softplus=True)
+    assert y_k is not None
+    assert STEP_KERNEL_HITS > 0
+    assert torch.allclose(y_k, y_ref, rtol=1e-2, atol=1e-2)
+    assert torch.allclose(h_k, h_ref, rtol=1e-2, atol=1e-2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_compiled_decode_recompiles_once() -> None:
+    import torch._dynamo as dynamo
+
+    dynamo.reset()
+    torch.manual_seed(0)
+    model = _tiny().cuda().eval()
+    ids = torch.randint(0, 40, (1, 6), device="cuda")
+    with torch.inference_mode():
+        pre = model.prefill(ids, num_logits_to_keep=1)
+        from viesi.model.viesi_model import mark_cache_static
+
+        mark_cache_static(pre.cache)
+        compiled = torch.compile(model.decode_one_token, mode="reduce-overhead", fullgraph=True)
+        token = torch.argmax(pre.logits[:, -1, :], dim=-1, keepdim=True)
+        for _ in range(4):
+            out = compiled(token, pre.cache)
+            token = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
+    frames = dynamo.utils.counters["frames"]["ok"]
+    assert frames == 1
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")

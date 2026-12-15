@@ -238,6 +238,24 @@ class ViesiModel(nn.Module):
         self.final_norm = nn.RMSNorm(d)
         self.lm_head = None if config.tie_embeddings else nn.Linear(d, config.vocab_size, bias=False)
 
+    def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
+        """Fill ``dt_bias`` and fused ``q_kv`` when an older checkpoint omits them."""
+        incoming = dict(state_dict)
+        current = self.state_dict()
+        for key, value in current.items():
+            if key.endswith(".dt_bias") and key not in incoming:
+                incoming[key] = value.detach().clone()
+            if key.endswith(".q_kv.weight") and key not in incoming:
+                prefix = key[: -len("q_kv.weight")]
+                query = incoming.get(prefix + "q_proj.weight")
+                latent = incoming.get(prefix + "kv_down.weight")
+                if query is not None and latent is not None:
+                    incoming[key] = torch.cat((query, latent), dim=0)
+        try:
+            return super().load_state_dict(incoming, strict=strict, assign=assign)
+        except TypeError:
+            return super().load_state_dict(incoming, strict=strict)
+
     def gradient_checkpointing_enable(self) -> None:
         self.gradient_checkpointing = True
 
@@ -435,12 +453,10 @@ def mark_cache_static(cache: Optional[ViesiCache]) -> None:
             for part in obj:
                 visit(part)
             return
-        latent = getattr(obj, "latent", None)
-        scratch = getattr(obj, "scratch", None)
-        if torch.is_tensor(latent):
-            mark_static_address(latent)
-        if torch.is_tensor(scratch):
-            mark_static_address(scratch)
+        for name in ("latent", "scratch", "valid_pos", "cache_pos", "attn_mask"):
+            tensor = getattr(obj, name, None)
+            if torch.is_tensor(tensor):
+                mark_static_address(tensor)
 
     for item in cache.hybrid:
         visit(item)

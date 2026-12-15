@@ -8,7 +8,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .bitlinear import BitLinear
-from .mamba2_block import AttnRing, Mamba2Block
+from .mamba2_block import AttnRing, Mamba2Block, fused_rms_norm
 from .mod_moe import VectorizedBitMoE
 from .ssm_kernel import ssm_scan
 
@@ -195,6 +195,9 @@ class MultiHeadLatentAttention(nn.Module):
         self.sliding_window = sliding_window if sliding_window is not None else 10**9
         self.dropout_p = dropout
         self.norm = nn.RMSNorm(hidden_size) if use_input_norm else nn.Identity()
+        self.zeta_rope = False
+        self.rope_cos = None
+        self.rope_sin = None
         cfg = HybridBlockConfig(
             hidden_dim=hidden_size,
             latent_dim=kv_latent_dim,
@@ -205,13 +208,28 @@ class MultiHeadLatentAttention(nn.Module):
             eps=eps,
             dropout=dropout,
         )
-        self.q_proj = _make_proj(hidden_size, hidden_size, cfg)
-        self.kv_down = _make_proj(hidden_size, kv_latent_dim, cfg)
+        self.q_kv = _make_proj(hidden_size, hidden_size + kv_latent_dim, cfg)
         self.k_up = _make_proj(kv_latent_dim, hidden_size, cfg)
         self.v_up = _make_proj(kv_latent_dim, hidden_size, cfg)
         self.o_proj = _make_proj(hidden_size, hidden_size, cfg)
         self.dropout = nn.Dropout(dropout)
         self.static_kv_cache = False
+
+    def _q_and_latent(self, hidden: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        fused = self.q_kv(hidden)
+        query, latent = fused.split((self.hidden_size, self.kv_latent_dim), dim=-1)
+        return query, latent
+
+    def _maybe_rope(self, q: torch.Tensor, k: torch.Tensor, q_pos: torch.Tensor, k_pos: torch.Tensor):
+        if not self.zeta_rope or self.rope_cos is None or self.rope_sin is None:
+            return q, k
+        cos_q = self.rope_cos.index_select(0, q_pos.reshape(-1).clamp(min=0))
+        sin_q = self.rope_sin.index_select(0, q_pos.reshape(-1).clamp(min=0))
+        cos_k = self.rope_cos.index_select(0, k_pos.reshape(-1).clamp(min=0))
+        sin_k = self.rope_sin.index_select(0, k_pos.reshape(-1).clamp(min=0))
+        from ..reasoning.riemann_priors import apply_rope
+
+        return apply_rope(q, cos_q, sin_q), apply_rope(k, cos_k, sin_k)
 
     def _shape(self, t: torch.Tensor, batch: int, length: int) -> torch.Tensor:
         return t.view(batch, length, self.num_heads, self.head_dim).transpose(1, 2)
@@ -246,9 +264,9 @@ class MultiHeadLatentAttention(nn.Module):
         if isinstance(kv_cache, AttnRing) or (use_cache and kv_cache is None and self.static_kv_cache):
             return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None, use_cache)
         batch, qlen, dim = x.shape
-        h = self.norm(x)
-        q = self._shape(self.q_proj(h), batch, qlen)
-        c_new = self.kv_down(h)
+        h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
+        q_lin, c_new = self._q_and_latent(h)
+        q = self._shape(q_lin, batch, qlen)
         if kv_cache is not None and kv_cache.numel() > 0:
             c_all = torch.cat((kv_cache, c_new), dim=1)
         else:
@@ -269,14 +287,48 @@ class MultiHeadLatentAttention(nn.Module):
             return out, stored
         return out
 
+    def _ordered_history(self, ring: AttnRing) -> torch.Tensor:
+        valid = ring.valid_pos >= 0
+        count = int(valid.sum())
+        if count <= 0:
+            return ring.latent[:, :0]
+        order = torch.argsort(ring.valid_pos)
+        return ring.latent.index_select(1, order[-count:])
+
+    def _ring_step(self, x: torch.Tensor, q: torch.Tensor, c_new: torch.Tensor, ring: AttnRing) -> torch.Tensor:
+        """One token. Positions are tensors; nothing here reads a Python length."""
+        window = ring.latent.shape[1]
+        slot = ring.cache_pos.remainder(window)
+        ring.latent.index_copy_(1, slot, c_new)
+        ring.valid_pos.index_copy_(0, slot, ring.cache_pos)
+        k = self._shape(self.k_up(ring.latent), x.shape[0], window)
+        v = self._shape(self.v_up(ring.latent), x.shape[0], window)
+        if self.zeta_rope:
+            q, k = self._maybe_rope(q, k, ring.cache_pos, ring.valid_pos.clamp(min=0))
+        allow = (ring.valid_pos >= 0) & (ring.valid_pos <= ring.cache_pos) & ((ring.cache_pos - ring.valid_pos) < window)
+        blocked = ~allow.view(1, 1, 1, window)
+        if ring.attn_mask.dtype != q.dtype or ring.attn_mask.device != q.device:
+            ring.attn_mask = torch.zeros(1, 1, 1, window, device=q.device, dtype=q.dtype)
+        ring.attn_mask.zero_()
+        ring.attn_mask.masked_fill_(blocked, float("-inf"))
+        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=ring.attn_mask, dropout_p=0.0, is_causal=False)
+        merged = attn.transpose(1, 2).contiguous().view(x.shape[0], 1, x.shape[-1])
+        ring.cache_pos.add_(1)
+        return x + self.o_proj(self.dropout(merged))
+
     def _forward_ring(self, x: torch.Tensor, ring: Optional[AttnRing], use_cache: bool):
         batch, qlen, dim = x.shape
-        h = self.norm(x)
-        q = self._shape(self.q_proj(h), batch, qlen)
-        c_new = self.kv_down(h)
+        h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
+        q_lin, c_new = self._q_and_latent(h)
+        q = self._shape(q_lin, batch, qlen)
         if ring is None:
             ring = AttnRing.allocate(batch, self.sliding_window, self.kv_latent_dim, x.device, c_new.dtype)
-        hist = ring.valid()
+        if qlen == 1:
+            out = self._ring_step(x, q, c_new.detach(), ring)
+            if use_cache:
+                return out, ring
+            return out
+        hist = self._ordered_history(ring)
         if hist.numel() == 0:
             c_all = c_new
             hist_len = 0
@@ -288,7 +340,8 @@ class MultiHeadLatentAttention(nn.Module):
         attn = self._attend(q, k, v, q_pos0=hist_len, k_pos0=0)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))
-        ring.append(c_new.detach())
+        end_pos = int(ring.cache_pos[0]) + qlen
+        ring.repack_tail(c_all.detach(), end_pos)
         if use_cache or ring is not None:
             return out, ring
         return out

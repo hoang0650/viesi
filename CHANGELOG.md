@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.5
+
+- Mamba-2 layers have a learnable `dt_bias` (inverse-softplus of a log-uniform dt in `[0.001, 0.1]`). The single-token kernel receives that bias expanded over the head dimension with `dt_softplus=True`. Old checkpoints load with the module's default if `dt_bias` is absent. The call is wrapped as `viesi::ssm_step` (`mutates_args=("state",)`) when `torch.library.custom_op` is available.
+- Decode attention uses a fixed window buffer, a `cache_pos` tensor of shape `(1,)`, and a `valid_pos` buffer. It does not read a Python length. `compile_decode` still marks those tensors static.
+- Query and latent down-projections in sliding-window attention are one linear. CUDA inference can use Triton's RMSNorm for the same pre-norm formula. `mamba_split_conv1d_scan_combined` is not the default: that kernel convolves `x`, `B`, and `C` together, and this block convolves `x` only.
+- Optional `viesi.reasoning` (flag `enable_verifiable_depth`, default off): shared refinement cell, PonderNet halting, statement-anchor alignment, and a bounded trace of per-step scores. Untrained heads do not verify anything. Preset: `configs/reasoning_verified.yaml`.
+- Optional Riemann-hypothesis-inspired priors in `viesi.reasoning.riemann_priors` (each flag default off): a table of the first 1024 zero ordinates, a GUE log-gas penalty, zeta RoPE frequencies, zeta init of `A_log` / `dt_bias`, and a 1/2-style contraction penalty. These are priors, not a proof, and they are unmeasured until trained. No sparse zeta-gap attention mask.
+- `benchmarks/ablation_035.py` describes variants V0–V3. It does not run a benchmark unless `--run` is passed, and `--run` only builds the model.
+- The 0.3.3 RTX 4090 tables in the README are unchanged. 0.3.5 has no new speed numbers.
+
 ## 0.3.4
 
 - Decode calls `selective_state_update` with the Mamba-2 step layout (`dt` and `D` expanded over the head dim, `A` expanded over head dim and state). A mismatch warns once. `VIESI_SSM_STRICT=1` raises instead of the PyTorch fallback.

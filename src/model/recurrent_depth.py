@@ -21,6 +21,12 @@ class RecurrentDepthConfig:
     use_verifier: bool = True
     compile_step: bool = False
     dropout: float = 0.0
+    enable_verifiable_depth: bool = False
+    ponder_lambda: float = 0.5
+    anchor_slots: int = 8
+    enable_critical_line_prior: bool = False
+    enable_gue_loss: bool = False
+    enable_alignment_loss: bool = False
 
 
 @dataclass
@@ -32,6 +38,9 @@ class RecurrentDepthOutput:
     active_anchor_rate: torch.Tensor
     verifier_loss: torch.Tensor
     anchor_scores: Optional[torch.Tensor] = None
+    alignment_score: Optional[torch.Tensor] = None
+    trace_scores: Optional[torch.Tensor] = None
+    reasoning_summary: Optional[torch.Tensor] = None
 
 
 class _LatentRefinementCell(nn.Module):
@@ -73,6 +82,19 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
             if config.use_verifier
             else None
         )
+        self.verifiable = None
+        if config.enable_verifiable_depth:
+            from ..reasoning.verifiable import VerifiableDepth
+
+            self.verifiable = VerifiableDepth(
+                config.hidden_dim,
+                max_steps=max(1, min(4, config.max_loops)),
+                slots=config.anchor_slots,
+                ponder_lambda=config.ponder_lambda,
+                enable_critical_line_prior=config.enable_critical_line_prior,
+                enable_gue_loss=config.enable_gue_loss,
+                enable_alignment_loss=config.enable_alignment_loss,
+            )
 
     def _resolve_anchor_mask(self, x: torch.Tensor, anchor_mask: Optional[torch.Tensor] = None) -> torch.Tensor:
         bsz, seq_len, _ = x.shape
@@ -129,6 +151,20 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
         anchor_score_cache: Optional[torch.Tensor] = None,
         use_cache: bool = False,
     ) -> RecurrentDepthOutput:
+        if self.verifiable is not None:
+            statement = h_anchor_ref if h_anchor_ref is not None else hidden_states
+            verified = self.verifiable(hidden_states, statement=statement)
+            return RecurrentDepthOutput(
+                hidden_states=verified.hidden_states.to(dtype=hidden_states.dtype),
+                carry_state=verified.hidden_states.detach().to(dtype=hidden_states.dtype),
+                avg_loops=verified.steps_executed,
+                early_exit_rate=hidden_states.new_zeros(()),
+                active_anchor_rate=hidden_states.new_zeros(()),
+                verifier_loss=verified.loss,
+                alignment_score=verified.alignment_score,
+                trace_scores=verified.trace_scores,
+                reasoning_summary=verified.summary,
+            )
         bsz, seq_len, _ = hidden_states.shape
         device = hidden_states.device
         dtype = hidden_states.dtype
