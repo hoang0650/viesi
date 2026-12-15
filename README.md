@@ -1,7 +1,7 @@
-# VIESI Project Guidelines (v3)
+# VIESI 0.3.7 architecture
 
-![The VISIT v3 architecture](src/assets/images/System_Architecture.png)
-*Figure 1: The VISIT v3 architecture, incorporating SSM/MLA, multi-bit-depth MoD/MoE, a verified inference loop, and post-quantum cryptographic (PQC) signing/authentication.*
+![VIESI 0.3.7 architecture](src/assets/images/System_Architecture.png)
+*Figure 1: VIESI 0.3.7 architecture, incorporating SSM/MLA, multi-bit-depth MoD/MoE, a verified inference loop, and post-quantum cryptographic (PQC) signing/authentication.*
 
 ---
 
@@ -263,19 +263,7 @@ Peak memory at 128K prefill: off 373 MB, V1 783 MB, V2 1,009 MB, V3 1,033 MB. Th
 
 At this small scale and short training, every RH variant is worse than V0 on both perplexity (+2.7% to +4.5%) and throughput (up to −20%). The features stay off by default. They are priors inspired by the spacing of zeta zeros. The Riemann hypothesis is unproven, and a longer training run was not tested.
 
-## 7. 0.3.3 issues addressed in 0.3.4
-
-The 0.3.3 run left five bugs. 0.3.4 changes the code as follows. Current speed and memory are the 0.3.6 benchmark section.
-
-1. **Single-step kernel layout.** `selective_state_update` is called the way `Mamba2.step` calls it: `x` is `(B, nheads, headdim)`, `dt` is expanded to `(B, nheads, headdim)`, `A` to `(nheads, headdim, d_state)`, `B` and `C` to `(B, ngroups, d_state)`, and `D` to `(nheads, headdim)`. A failure warns once. `VIESI_SSM_STRICT=1` raises. A CUDA test checks that the kernel path is taken when `mamba_ssm` is installed.
-2. **Compiled decode.** Conv state, SSM state, and the attention ring (including its scratch buffer) are allocated once and updated in place. `generate(..., compile_decode=True)` marks those buffers static before `torch.compile(..., mode="reduce-overhead")`. A CUDA test checks that compiled and eager decode logits match.
-3. **One conv per layer.** The fused causal conv is used when it succeeds. The PyTorch conv runs only as the fallback.
-4. **Flash attention with a KV prefix.** A chunk whose queries are the suffix of the keys uses `flash_attn_func` with a causal window, including chunks after the first. SDPA remains the fallback.
-5. **Test isolation.** An autouse fixture resets the process-global SSM backend cache, and the CPU backend test forces `VIESI_SSM_BACKEND=pytorch`.
-
-`configs/fast_e2.yaml` lowers the SSM state from 64 to 32 and leaves the attention pattern, window, and chunk size alone. Both configs are in the 0.3.6 benchmark.
-
-## 8. Working guidelines for programming agents (Codex, Grokbot, ...)
+## 7. Working guidelines for programming agents (Codex, Grokbot, ...)
 
 1. **Pre-fix check:** Review the directory structure, YAML configuration, and relevant tests before modifying the source code.
 2. **Maintain shape & contract:** All model blocks must preserve the dimensions `[batch, seq_len, hidden_dim]` for hidden tensors and return all required telemetry/loss fields.
