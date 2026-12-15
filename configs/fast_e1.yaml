@@ -21,7 +21,7 @@ model:
   ssm_headdim: 64
   use_mod: false
   use_moe: false
-  prefill_chunk_size: 4096
+  prefill_chunk_size: 8192
   static_kv_cache: true
 security:
   pqc_enabled: true

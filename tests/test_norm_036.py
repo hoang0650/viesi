@@ -164,11 +164,11 @@ def test_triton_rms_path_is_taken() -> None:
         from mamba_ssm.ops.triton.layer_norm import rms_norm_fn  # noqa: F401
     except Exception:
         pytest.skip("mamba_ssm RMSNorm is not installed")
-    from viesi.model.mamba2_block import FUSED_NORM_HITS
+    from viesi.model import mamba2_block
 
     reset_ssm_backend_cache()
     model = _tiny().cuda().eval()
     ids = torch.randint(0, 40, (1, 4), device="cuda")
     with torch.inference_mode():
         model.prefill(ids, num_logits_to_keep=1)
-    assert FUSED_NORM_HITS > 0
+    assert mamba2_block.FUSED_NORM_HITS > 0

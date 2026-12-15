@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.8
+
+- Store projected K/V in the static MLA ring. Use FlashAttention KV-cache decode when supported and a PyTorch SDPA fallback without changing model parameter keys.
+- Default and fast presets use 8192-token prefill chunks; a prompt within that limit uses one forward. Fresh prefill writes only the projected tail and normalizes/projects only requested logit positions.
+- Keep the v0.3.7 x-only causal convolution. On supported CUDA Mamba, fuse gating into the combined scan; the upstream split-conv-scan kernel would also convolve and activate B/C and is not a drop-in replacement.
+- Add bf16 prefill parity, ring wraparound and fullgraph tests plus a separate CUDA acceptance benchmark. No new GPU throughput measurements are claimed.
+
 ## 0.3.7
 
 - `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` increment only outside `torch.compile`. On the 0.3.6 RTX 4090 run the fused-norm counter changed inside the compiled decode graph, so Dynamo recompiled every step at 4K batch 1 (0.5 tok/s in that table). The GPU speed after this guard has not been measured.
