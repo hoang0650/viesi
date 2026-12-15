@@ -220,8 +220,40 @@ class MultiHeadLatentAttention(nn.Module):
         query, latent = fused.split((self.hidden_size, self.kv_latent_dim), dim=-1)
         return query, latent
 
+    def _grow_zeta_rope(self, q_pos: torch.Tensor, k_pos: torch.Tensor, ref: torch.Tensor) -> None:
+        """Extend ``rope_cos`` / ``rope_sin`` to cover the positions this call uses.
+
+        Eager only. A ``.item()`` here would break the compiled one-token path; that path
+        uses the table the eager prefill already grew.
+        """
+        positions = torch.cat((q_pos.reshape(-1), k_pos.reshape(-1)))
+        if positions.numel() == 0:
+            return
+        need = int(positions.detach().max().clamp_min(0).item()) + 1
+        device = ref.device
+        have = 0 if self.rope_cos is None else int(self.rope_cos.shape[0])
+        wrong_device = self.rope_cos is not None and self.rope_cos.device != device
+        if have >= need and not wrong_device:
+            return
+        if have == 0 or wrong_device:
+            new_len = max(need, 1)
+        else:
+            new_len = have
+            while new_len < need:
+                new_len *= 2
+        dtype = self.rope_cos.dtype if self.rope_cos is not None else torch.float32
+        from ..reasoning.riemann_priors import zeta_rope_tables
+
+        cos, sin = zeta_rope_tables(self.head_dim, new_len, device=device, dtype=dtype)
+        self.rope_cos = cos
+        self.rope_sin = sin
+
     def _maybe_rope(self, q: torch.Tensor, k: torch.Tensor, q_pos: torch.Tensor, k_pos: torch.Tensor):
-        if not self.zeta_rope or self.rope_cos is None or self.rope_sin is None:
+        if not self.zeta_rope:
+            return q, k
+        if not torch.compiler.is_compiling():
+            self._grow_zeta_rope(q_pos, k_pos, q)
+        if self.rope_cos is None or self.rope_sin is None:
             return q, k
         cos_q = self.rope_cos.index_select(0, q_pos.reshape(-1).clamp(min=0))
         sin_q = self.rope_sin.index_select(0, q_pos.reshape(-1).clamp(min=0))

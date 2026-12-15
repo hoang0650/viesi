@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.7
+
+- `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` increment only outside `torch.compile`. On the 0.3.6 RTX 4090 run the fused-norm counter changed inside the compiled decode graph, so Dynamo recompiled every step at 4K batch 1 (0.5 tok/s in that table). The GPU speed after this guard has not been measured.
+- `init_mamba2_zeta_` moves the spacing vector onto each parameter's device before using it, so the init runs after the model is already on CUDA.
+- Zeta RoPE, when the flag is on, grows `rope_cos` / `rope_sin` to the positions that call uses (and onto that tensor's device). A table built as `sliding_window + 1` no longer indexes out of bounds at sequence 1024. The flag still defaults off. Growth is eager-only so the compiled one-token path does not call `.item()`.
+- No new speed claim. The README benchmark is still the 0.3.6 measurement.
+
 ## 0.3.6
 
 - `fused_rms_norm` no longer passes `eps=None` into Triton. `nn.RMSNorm(d)` has `eps is None`; the call now uses `norm.eps` or `torch.finfo(x.dtype).eps`, and the norms that feed this helper are built with `eps=1e-6`. A Triton failure disables the fused path once and warns once. `VIESI_SSM_STRICT=1` raises. This is the suspected cause of the measured 0.3.5 slowdown (prefill about 5.5–8.8× slower than 0.3.4, decode 4.4 tok/s eager and 0.13 compiled at 4K batch 1). The speed of this fix has not been measured on a GPU.

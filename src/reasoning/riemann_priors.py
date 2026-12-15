@@ -242,6 +242,14 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     return out.to(dtype=x.dtype)
 
 
+def _zeta_spacings(spacings: torch.Tensor, n: int, device: torch.device) -> torch.Tensor:
+    """First ``n`` spacings, repeated if needed, on ``device`` so later math matches the parameter."""
+    chosen = spacings[:n]
+    if chosen.numel() < n:
+        chosen = spacings.repeat((n + spacings.numel() - 1) // spacings.numel())[:n]
+    return chosen.to(device=device, dtype=torch.float32)
+
+
 def _inverse_softplus(values: torch.Tensor) -> torch.Tensor:
     values = values.clamp(1e-4, 20.0)
     return values + torch.log(-torch.expm1(-values))
@@ -251,30 +259,26 @@ def init_mamba2_zeta_(module: nn.Module) -> None:
     """Set ``A_log`` and ``dt_bias`` from unfolded zero spacings, in the usual ranges.
 
     ``A_log`` stays positive and on the order of ``log(1..nheads)``. ``dt_bias`` is the
-    inverse softplus of values in ``[0.001, 0.1]``. No-op if those parameters are absent.
+    inverse softplus of values in ``[0.001, 0.1]``. Spacings are moved onto each
+    parameter's device before the arithmetic, so this works after ``.cuda()``.
+    No-op if those parameters are absent.
     """
     gamma = gamma_table(256, dtype=torch.float32)
     unfolded = unfold_ordinates(gamma).float()
-    spacings = (unfolded[1:] - unfolded[:-1]).clamp_min(1e-4)
+    spacings = (unfolded[1:] - unfolded[:-1]).clamp_min(1e-4).detach().cpu()
     for name, param in module.named_parameters():
         if name.endswith("A_log"):
-            n = param.numel()
-            chosen = spacings[:n]
-            if chosen.numel() < n:
-                chosen = spacings.repeat((n + spacings.numel() - 1) // spacings.numel())[:n]
+            chosen = _zeta_spacings(spacings, param.numel(), param.device)
             target = chosen / chosen.mean().clamp_min(1e-6)
             # Usual A_log is log(1), log(2), ... so rescale spacings onto that span.
-            usual = torch.log(torch.arange(1, n + 1, device=param.device, dtype=torch.float32))
+            usual = torch.log(torch.arange(1, param.numel() + 1, device=param.device, dtype=torch.float32))
             scaled = usual.min() + (target / target.max().clamp_min(1e-6)) * (usual.max() - usual.min())
             param.data.copy_(scaled.reshape(param.shape).to(dtype=param.dtype))
         elif name.endswith("dt_bias"):
-            n = param.numel()
-            chosen = spacings[:n]
-            if chosen.numel() < n:
-                chosen = spacings.repeat((n + spacings.numel() - 1) // spacings.numel())[:n]
+            chosen = _zeta_spacings(spacings, param.numel(), param.device)
             unit = (chosen - chosen.min()) / (chosen.max() - chosen.min()).clamp_min(1e-6)
             dt = 0.001 + unit * (0.1 - 0.001)
-            param.data.copy_(_inverse_softplus(dt).reshape(param.shape).to(dtype=param.dtype, device=param.device))
+            param.data.copy_(_inverse_softplus(dt).reshape(param.shape).to(dtype=param.dtype))
 
 
 def critical_line_penalty(delta: torch.Tensor, step_index: int) -> torch.Tensor:

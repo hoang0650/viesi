@@ -82,16 +82,16 @@ viesi/
 
 ### Step 1: Environment setup
 
-Package version **0.3.6**:
+Package version **0.3.7**:
 
 ```bash
-pip install viesi==0.3.6
+pip install viesi==0.3.7
 ```
 
 The base install is PyTorch and PyYAML only, so CPU tests do not need CUDA kernels. On Linux with CUDA, the optional extra pulls in `mamba-ssm`, `causal-conv1d`, `flash-linear-attention`, and `flash-attn`:
 
 ```bash
-pip install 'viesi[fast]==0.3.6'
+pip install 'viesi[fast]==0.3.7'
 ```
 
 For a checkout of this repo, `pip install -e .` or `pip install -e '.[fast]'` instead of the pinned release. `transformers` and `safetensors` are only needed for Hugging Face export (`pip install 'viesi[hf]'`). PQC signing falls back when `liboqs` is not installed.
@@ -166,7 +166,7 @@ print(tuple(prefill.logits.shape))  # (1, 1, vocab)
 out = client.generate(prompt_ids, max_new_tokens=32, compile_decode=True)
 ```
 
-`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. The 0.3.6 measurement of that path is in the benchmark section. Compiled decode at 4K batch 1 recompiles every step on that run; see Known issues.
+`compile_decode=True` wraps `decode_one_token` in `torch.compile(..., mode="reduce-overhead")` after marking the preallocated cache buffers static. `num_logits_to_keep=1` is the generate default so the LM head does not materialize every position. The 0.3.6 measurement of that path is in the benchmark section. On that run compiled decode at 4K batch 1 recompiled every step. 0.3.7 keeps the kernel hit counters out of the compiled graph. That change has not been re-measured on a GPU.
 
 Attention on CUDA still tries FlashAttention `window_size`, then FlexAttention, then blocked SDPA. `static_kv_cache` keeps a fixed window ring.
 
@@ -199,7 +199,7 @@ Verifiable depth is off unless `recurrent_depth.enable_verifiable_depth` is true
 
 `fast_e2` still uses SSM state 32. The 0.3.6 run measures it next to `fast_e1`.
 
-0.3.6 stops the fused RMSNorm path from calling Triton with `eps=None`. That release is what the benchmark section measures. Compiled decode at 4K batch 1 still recompiles; see Known issues. Zeta RoPE, when the flag is on, is applied in prefill and in decode. The GUE penalty, when its flag is on, is added in training on the MLA latent rows even if verifiable depth is off. The contraction penalty still runs only inside verifiable depth. `reasoning_verified.yaml` sets `verifier_loss_weight` to 0.10 so a weight of 0 does not drop those losses. All of those flags still default off.
+0.3.6 stops the fused RMSNorm path from calling Triton with `eps=None`. That release is what the benchmark section measures. 0.3.7 keeps `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` out of `torch.compile`, runs zeta init on the parameter's device, and grows a short zeta RoPE table to the positions in use. The GPU speed of those three changes has not been measured. Zeta RoPE, when the flag is on, is applied in prefill and in decode. The GUE penalty, when its flag is on, is added in training on the MLA latent rows even if verifiable depth is off. The contraction penalty still runs only inside verifiable depth. `reasoning_verified.yaml` sets `verifier_loss_weight` to 0.10 so a weight of 0 does not drop those losses. All of those flags still default off.
 
 ## 6. Benchmarks (0.3.6, RTX 4090)
 
@@ -301,11 +301,13 @@ Decode rows use the best of eager and compiled for each VIESI profile. A ratio a
 - GPT-2's memory includes the 1M-position table (1.5 GB).
 - Compiled 4K batch 1 is not a fair compiled-decode number. Later compiled points in the table were taken after that recompile limit was already used up, so they do not show that those shapes are free of the same guard.
 
-### Known issues
+### Known issues in the 0.3.6 run
 
-1. **Compiled decode recompiles at 4K batch 1.** `FUSED_NORM_HITS += 1` in `_fused_rms_norm_cuda` mutates a module global inside the compiled decode graph. Dynamo guards on that value, so each step fails the guard and recompiles. On this run that point is 0.2–0.5 tok/s (0.5 in the table) until the recompile limit is exhausted. The other compiled cells are fast because the limit was already spent, not because the counter was fixed.
-2. **Zeta init fails on GPU.** `init_mamba2_zeta_` raises "Expected all tensors to be on the same device" if the model is already on CUDA. Call it before moving the model.
-3. **Zeta RoPE table is too short past 512 positions.** Tables built as `sliding_window + 1` (513) index out of bounds in `_maybe_rope` for a training forward at sequence 1024 and for prefill past 512. The workaround used while preparing the optional runs was a table of 131,073 positions, created after the model is on the device that will read it. Zeta RoPE stays off unless the flag is set.
+These three showed up while measuring 0.3.6. 0.3.7 changes the code for each of them. None of that has been re-timed on a GPU, so the tables above stay the 0.3.6 numbers, including the 0.5 tok/s compiled cell.
+
+1. **Compiled decode recompiles at 4K batch 1.** `FUSED_NORM_HITS += 1` ran inside the compiled decode graph. Dynamo guarded on that global, so each step recompiled. On this run that point is 0.2–0.5 tok/s (0.5 in the table) until the recompile limit is exhausted. The other compiled cells are fast because the limit was already spent. 0.3.7 increments `FUSED_NORM_HITS` and `STEP_KERNEL_HITS` only when `torch.compiler.is_compiling()` is false.
+2. **Zeta init fails on GPU.** `init_mamba2_zeta_` raised "Expected all tensors to be on the same device" if the model was already on CUDA. 0.3.7 moves the spacing vector onto each parameter's device first.
+3. **Zeta RoPE table is too short past 512 positions.** Tables built as `sliding_window + 1` (513) indexed out of bounds for a training forward at sequence 1024 and for prefill past 512. 0.3.7 grows the table to the positions that call uses. The flag still defaults off.
 
 ## 7. 0.3.3 issues addressed in 0.3.4
 
