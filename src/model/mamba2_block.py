@@ -359,7 +359,9 @@ def _mamba_step(
     except Exception as exc:
         _note_step_failure(exc)
         return None
-    STEP_KERNEL_HITS += 1
+    # A Python global that changes every step makes Dynamo recompile the decode graph.
+    if not torch.compiler.is_compiling():
+        STEP_KERNEL_HITS += 1
     return y, state
 
 
@@ -566,7 +568,10 @@ def _fused_rms_norm_cuda(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
             raise RuntimeError(f"fused RMSNorm failed: {exc}") from exc
         warnings.warn(f"fused RMSNorm disabled after one failure: {exc}", RuntimeWarning, stacklevel=2)
         return norm(x)
-    FUSED_NORM_HITS += 1
+    # Count only outside torch.compile. Incrementing this global inside the graph
+    # makes Dynamo guard on its value and recompile every decode step.
+    if not torch.compiler.is_compiling():
+        FUSED_NORM_HITS += 1
     return out
 
 

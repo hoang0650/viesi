@@ -48,6 +48,7 @@ def build(variant: str, root: Path, seed: int) -> ViesiModel:
         for module in model.modules():
             rope = getattr(module, "zeta_rope", None)
             if rope is False and hasattr(module, "head_dim"):
+                # Initial table only. Attention grows it to the positions the forward uses.
                 cos, sin = zeta_rope_tables(module.head_dim, max_pos=module.sliding_window + 1)
                 module.rope_cos = cos
                 module.rope_sin = sin
