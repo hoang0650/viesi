@@ -413,6 +413,17 @@ class ViesiModel(nn.Module):
                 + avg_aux_loss.to(dtype=ce_loss.dtype)
                 + self.config.verifier_loss_weight * verifier_loss.to(dtype=ce_loss.dtype)
             )
+            # GUE is its own term so a zero verifier weight does not drop it.
+            # The contraction prior stays inside verifier_loss and needs that weight.
+            if self.training and self.config.recurrent_depth.enable_gue_loss:
+                from viesi.reasoning.riemann_priors import gue_log_gas_loss
+
+                for layer in self.layers:
+                    core = layer["hybrid"].core
+                    weight = getattr(getattr(core, "q_kv", None), "weight", None)
+                    latent_dim = getattr(core, "kv_latent_dim", 0)
+                    if weight is not None and latent_dim:
+                        loss = loss + gue_log_gas_loss(weight[-int(latent_dim) :])
 
         out_cache = None
         if use_cache:

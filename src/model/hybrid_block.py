@@ -70,7 +70,7 @@ class LinearSSMBlock(nn.Module):
     def __init__(self, config: HybridBlockConfig) -> None:
         super().__init__()
         d = config.hidden_dim
-        self.norm = nn.RMSNorm(d)
+        self.norm = nn.RMSNorm(d, eps=1e-6)
         self.in_proj = _make_proj(d, d * 2, config)
         self.dt_proj = _make_proj(d, d, config, bias=True)
         self.b_proj = _make_proj(d, d, config)
@@ -194,7 +194,7 @@ class MultiHeadLatentAttention(nn.Module):
         self.kv_latent_dim = kv_latent_dim
         self.sliding_window = sliding_window if sliding_window is not None else 10**9
         self.dropout_p = dropout
-        self.norm = nn.RMSNorm(hidden_size) if use_input_norm else nn.Identity()
+        self.norm = nn.RMSNorm(hidden_size, eps=1e-6) if use_input_norm else nn.Identity()
         self.zeta_rope = False
         self.rope_cos = None
         self.rope_sin = None
@@ -276,6 +276,10 @@ class MultiHeadLatentAttention(nn.Module):
         c_slice = c_all[:, k0:]
         k = self._shape(self.k_up(c_slice), batch, c_slice.shape[1])
         v = self._shape(self.v_up(c_slice), batch, c_slice.shape[1])
+        if self.zeta_rope:
+            q_pos = torch.arange(qlen, device=q.device) + hist
+            k_pos = torch.arange(k.shape[-2], device=q.device) + k0
+            q, k = self._maybe_rope(q, k, q_pos, k_pos)
         attn = self._attend(q, k, v, q_pos0=hist, k_pos0=k0)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))
@@ -337,6 +341,11 @@ class MultiHeadLatentAttention(nn.Module):
             hist_len = hist.shape[1]
         k = self._shape(self.k_up(c_all), batch, c_all.shape[1])
         v = self._shape(self.v_up(c_all), batch, c_all.shape[1])
+        if self.zeta_rope:
+            start = int(ring.cache_pos[0])
+            q_pos = torch.arange(qlen, device=q.device) + start
+            k_pos = torch.arange(k.shape[-2], device=q.device) + (start - hist_len)
+            q, k = self._maybe_rope(q, k, q_pos, k_pos)
         attn = self._attend(q, k, v, q_pos0=hist_len, k_pos0=0)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.6
+
+- `fused_rms_norm` no longer passes `eps=None` into Triton. `nn.RMSNorm(d)` has `eps is None`; the call now uses `norm.eps` or `torch.finfo(x.dtype).eps`, and the norms that feed this helper are built with `eps=1e-6`. A Triton failure disables the fused path once and warns once. `VIESI_SSM_STRICT=1` raises. This is the suspected cause of the measured 0.3.5 slowdown (prefill about 5.5–8.8× slower than 0.3.4, decode 4.4 tok/s eager and 0.13 compiled at 4K batch 1). The speed of this fix has not been measured on a GPU.
+- Zeta RoPE, when enabled, is applied on the full forward and on chunked prefill as well as on the one-token ring step. It stays off by default.
+- `enable_gue_loss` adds the GUE penalty on the MLA latent rows during training even when verifiable depth is off, so it is not dropped by a zero verifier weight. The 1/2 contraction penalty still runs only inside verifiable depth, and `configs/reasoning_verified.yaml` keeps `verifier_loss_weight: 0.10` so those losses are not multiplied by zero.
+- No new speed claim. The 0.3.4 tables in the README are unchanged.
+
 ## 0.3.5
 
 - Mamba-2 layers have a learnable `dt_bias` (inverse-softplus of a log-uniform dt in `[0.001, 0.1]`). The single-token kernel receives that bias expanded over the head dimension with `dt_softplus=True`. Old checkpoints load with the module's default if `dt_bias` is absent. The call is wrapped as `viesi::ssm_step` (`mutates_args=("state",)`) when `torch.library.custom_op` is available.

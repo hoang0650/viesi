@@ -200,6 +200,8 @@ Verifiable depth is off unless `recurrent_depth.enable_verifiable_depth` is true
 
 `fast_e2` still uses SSM state 32. That choice may not be faster than state 64 on an RTX 4090.
 
+0.3.6 stops the fused RMSNorm path from calling Triton with `eps=None` (that fallback was recompiling on every call in the 0.3.5 run). The GPU speed after the fix has not been measured. Zeta RoPE, when the flag is on, is applied in prefill and in decode. The GUE penalty, when its flag is on, is added in training on the MLA latent rows even if verifiable depth is off. The contraction penalty still runs only inside verifiable depth. `reasoning_verified.yaml` sets `verifier_loss_weight` to 0.10 so a weight of 0 does not drop those losses. All of those flags still default off.
+
 ## 6. Benchmarks (0.3.4, RTX 4090)
 
 VIESI 0.3.4 `fast_e1` and `fast_e2` versus a same-size Llama and a GPT-2-style Transformer, one RTX 4090, bf16, random weights, last-token logits, 512 through 1M tokens. Speed ratio is the faster Transformer's p50 divided by VIESI's p50. VIESI prefill is the median of three processes. Transformers are one process. **0.3.5 has no benchmark in this section.**

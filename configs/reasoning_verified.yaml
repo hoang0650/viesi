@@ -35,6 +35,7 @@ recurrent_depth:
   anchor_trigger_rate_target: 0.70
   shared_weights: true
   use_verifier: true
+  # Nonzero: a weight of 0 would drop the PonderNet / alignment / contraction losses.
   verifier_loss_weight: 0.10
   enable_verifiable_depth: true
   ponder_lambda: 0.5
