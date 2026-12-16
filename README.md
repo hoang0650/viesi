@@ -4,7 +4,7 @@
 
 > **v0.3.9 development status.** The newest end-to-end pilot scored **0/12 exact at 4K**. Longer inputs were not tested on that checkpoint. The [retrieval audit](docs/V039_RETRIEVAL.md) traces the failure, reports matched CPU controls and defines the next experiment. The [training guide](scripts/qwen3_to_viesi/README.md) describes the 36-layer runtime and gated extension procedure.
 
-The [v0.3.8 library release](https://pypi.org/project/viesi/0.3.8/), the legacy v0.3.7 checkout, the VIESI-8B layerwise GGUF, and the local v0.3.9 development pilots are distinct artifacts. The [Hugging Face model repository](https://huggingface.co/phgrouptechs/viesi-8b) distributes the layerwise artifact, not the end-to-end pilot checkpoints.
+VIESI **0.3.9** is the library version documented here. The library, the VIESI-8B layerwise GGUF, and the later end-to-end pilot checkpoints are distinct artifacts. The [Hugging Face model repository](https://huggingface.co/phgrouptechs/viesi-8b) distributes the layerwise artifact, not the end-to-end pilot checkpoints.
 
 **Full English report:** [VIESI-8B Research Technical Report (PDF)](assets/VIESI_8B_Research_Technical_Report_EN.pdf)
 **Model metadata:** [VIESI-8B model card](docs/VIESI_8B_MODEL_CARD.md)
@@ -16,6 +16,10 @@ VIESI-8B combines recurrent state with local and global latent attention to redu
 **Contributions.** (1) A hybrid design that separates bounded state, bounded KV, and growing latent history. (2) A reproducible weight-transfer and DCP training record. (3) Measurements that distinguish context execution from recall, loadability from sustained decode, and historical small-model results from the 8B evaluation.
 
 ## 1. Architecture and mechanistic formulation
+
+![VIESI-8B v0.3.9 architecture: 32 Mamba-2, 2 sliding-window MLA, and 2 global MLA layers](https://raw.githubusercontent.com/hoang0650/viesi/refs/heads/0.3.9-docs/assets/viesi_8b_architecture_v039.png)
+
+*Figure 1. The three backbone blocks group layer types for readability; the actual layers are interleaved at the zero-based indices below. The sliding ring keeps O(W) token positions, while prefill attention takes O(TW) work. The training panel shows the intended pipeline, not completed stages: the step-100 pilot used a frozen BF16 teacher; the FP8 setup, gated 4K-to-1M extension, and instruction-hierarchy SFT are not results of that pilot.*
 
 | Component | VIESI-8B development checkpoint |
 | --- | --- |
@@ -33,7 +37,7 @@ The recurrent state is fixed in size with respect to sequence length. Sliding ML
 
 **Transplant and training.** Compatible embedding, LM head, SwiGLU, and RMSNorm weights are copied. Truncated SVD provides a low-rank approximation to stacked GQA K/V projections for MLA. Teacher attention projections seed Mamba-2 components; this heuristic is not an equivalent attention function. The teacher is frozen. FSDP2 shards the student; DCP stores weights, optimizer and scheduler state, and progress. AdamW uses `weight_decay=0.0` for `A_log`, `dt_bias`, `D`, norm, bias, and embeddings when trainable. The recorded run is layerwise hidden-state distillation, not end-to-end distillation, tokenizer recovery, or alignment.
 
-**Optional v0.3.8 components.** MoD routes selected tokens; MoE mixes selected experts. BitLinear provides ternary (often called 1.58-bit), 4-bit, and 8-bit modes; these are not the tested BF16 artifact. Recurrent Depth reuses weights across refinements; StepVerifierHead scores consistency and does not verify proofs. Cache-in-place decode and fused SSM/MLA paths depend on compatible kernels, batch, shape, and backend. In `src/security/pqc_artifact.py`, liboqs signature algorithms such as ML-DSA or SLH-DSA can sign artifacts when available. The labeled HMAC-SHA512 fallback is not PQC; ML-KEM is for key encapsulation, not signing [7].
+**Optional components in v0.3.9.** MoD routes selected tokens; MoE mixes selected experts. BitLinear provides ternary (often called 1.58-bit), 4-bit, and 8-bit modes; these are not the tested BF16 artifact. Recurrent Depth reuses weights across refinements; StepVerifierHead scores consistency and does not verify proofs. Cache-in-place decode and fused SSM/MLA paths depend on compatible kernels, batch, shape, and backend. In `src/security/pqc_artifact.py`, liboqs signature algorithms such as ML-DSA or SLH-DSA can sign artifacts when available. The labeled HMAC-SHA512 fallback is not PQC; ML-KEM is for key encapsulation, not signing [7].
 
 **Conditional Riemann experiments.** ZetaSpectralRoPE initializes per-head gate $\alpha_h=0$; GUESpectralLoss is a training regularizer; VerifiableDepthBlock applies bounded iterative refinement. All are optional and off in the evaluated checkpoint. A smoke test or an integer-answer quiz is not a controlled ablation or proof of RH.
 
@@ -43,12 +47,12 @@ The recurrent state is fixed in size with respect to sequence length. Sliding ML
 
 ```text
 assets/                           Release illustration and the English report PDF
-configs/                          v0.3.8 YAML presets
+configs/                          YAML presets compatible with v0.3.9
 src/                              Native VIESI runtime and optional long-context kernels
 scripts/qwen3_to_viesi/            Stage 2, context extension, SFT and checkpoint loading
 benchmarks/bench_niah_1m.py        Six-length passkey and latency benchmark
-benchmarks/bench_v038.py           v0.3.8 performance benchmark
-benchmarks/bench_niah_v038.py      v0.3.8 synthetic/checkpoint NIAH benchmark
+benchmarks/bench_v038.py           Legacy performance benchmark entry point
+benchmarks/bench_niah_v038.py      Legacy synthetic/checkpoint NIAH benchmark entry point
 benchmarks/generate_paper_plots.py Plotting and explicitly marked demo generation
 benchmarks/render_viesi36_measured.py  Offline renderer for the 8B evidence snapshots
 docs/benchmarks/evidence/          Sanitized measured data and original-source hashes
@@ -58,7 +62,9 @@ tests/                            Release and documentation tests
 
 Release presets include `balanced`, `long_context`, `reasoning`, `formal_verification`, `fast`, `fast_e1`, `fast_e2`, and `reasoning_verified`. The historical e1/e2 experiments used SSM state sizes 64/32. Reasoning presets are not evidence that an individual checkpoint can verify proofs.
 
-### Install and validate the v0.3.9 checkout
+### Install and validate v0.3.9
+
+For the published wheel, once available on PyPI: `python -m pip install viesi==0.3.9`. To validate the source checkout, run:
 
 ```bash
 python -m pip install -e ".[train,niah,dev]"
