@@ -1,0 +1,63 @@
+{
+  "source": "measured_niah_riemann_expanded_raw.json",
+  "checkpoint": 19530,
+  "niah": {
+    "measured": 45,
+    "correct": 0,
+    "planned": 45,
+    "by_length": {
+      "4096": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      },
+      "32768": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      },
+      "131072": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      }
+    }
+  },
+  "riemann": {
+    "measured": 24,
+    "correct": 0,
+    "planned": 24,
+    "by_suite": {
+      "zeta_zeros": {
+        "measured": 8,
+        "correct": 0,
+        "planned": 8
+      },
+      "prime_count": {
+        "measured": 8,
+        "correct": 0,
+        "planned": 8
+      },
+      "zeta_even": {
+        "measured": 4,
+        "correct": 0,
+        "planned": 4
+      },
+      "trivial_zeros": {
+        "measured": 4,
+        "correct": 0,
+        "planned": 4
+      }
+    }
+  },
+  "rh_ablation": {
+    "status": "not_measured",
+    "reason": "No matched trained variants; do not infer effect from baseline quiz."
+  },
+  "spectral_gates": {
+    "status": "not_measured_no_trained_variant",
+    "baseline_parameter_names": [],
+    "config": {}
+  },
+  "job_finished_utc": "2026-12-16T08:14:48Z"
+}

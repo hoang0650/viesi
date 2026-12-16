@@ -1,0 +1,531 @@
+{
+  "checkpoint": {
+    "format": "dcp",
+    "step": 19530
+  },
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "gpu_limit_gib": 79.1806640625,
+  "dtype": "bfloat16",
+  "batch": 1,
+  "source": "measured_on_final_checkpoint",
+  "kind": "niah",
+  "rows": [
+    {
+      "context_tokens": 4096,
+      "depth_pct": 10,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 6513706,
+      "needle_offset_tokens": 417,
+      "prefill_seconds": 2.2540995073504746,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 50,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 6513746,
+      "needle_offset_tokens": 2037,
+      "prefill_seconds": 0.19242831133306026,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 90,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 6513786,
+      "needle_offset_tokens": 3657,
+      "prefill_seconds": 0.1929312921129167,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 10,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 9409578,
+      "needle_offset_tokens": 3284,
+      "prefill_seconds": 5.21129324613139,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 50,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 9409618,
+      "needle_offset_tokens": 16373,
+      "prefill_seconds": 3.6397604746744037,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 90,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 9409658,
+      "needle_offset_tokens": 29462,
+      "prefill_seconds": 3.6439698971807957,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 10,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 19338282,
+      "needle_offset_tokens": 13115,
+      "prefill_seconds": 44.61736915726215,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 50,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 19338322,
+      "needle_offset_tokens": 65525,
+      "prefill_seconds": 44.60840206919238,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 90,
+      "repeat": 0,
+      "status": "measured",
+      "seed": 19338362,
+      "needle_offset_tokens": 117935,
+      "prefill_seconds": 44.632277897093445,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 10,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 106513709,
+      "needle_offset_tokens": 417,
+      "prefill_seconds": 0.196442733053118,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 50,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 106513749,
+      "needle_offset_tokens": 2037,
+      "prefill_seconds": 0.19261321565136313,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 90,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 106513789,
+      "needle_offset_tokens": 3657,
+      "prefill_seconds": 0.19294654484838247,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 10,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 109409581,
+      "needle_offset_tokens": 3284,
+      "prefill_seconds": 3.6522400309331715,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 50,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 109409621,
+      "needle_offset_tokens": 16373,
+      "prefill_seconds": 3.6467538001015782,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 90,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 109409661,
+      "needle_offset_tokens": 29462,
+      "prefill_seconds": 3.6479514641687274,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 10,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 119338285,
+      "needle_offset_tokens": 13115,
+      "prefill_seconds": 44.62962843803689,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 50,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 119338325,
+      "needle_offset_tokens": 65525,
+      "prefill_seconds": 44.643223877064884,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 90,
+      "repeat": 1,
+      "status": "measured",
+      "seed": 119338365,
+      "needle_offset_tokens": 117935,
+      "prefill_seconds": 44.631470188032836,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 10,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 206513712,
+      "needle_offset_tokens": 417,
+      "prefill_seconds": 0.19603678677231073,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 50,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 206513752,
+      "needle_offset_tokens": 2037,
+      "prefill_seconds": 0.19261497678235173,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 90,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 206513792,
+      "needle_offset_tokens": 3657,
+      "prefill_seconds": 0.19314522575587034,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 10,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 209409584,
+      "needle_offset_tokens": 3284,
+      "prefill_seconds": 3.6505003180354834,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 50,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 209409624,
+      "needle_offset_tokens": 16373,
+      "prefill_seconds": 3.642556541133672,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 90,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 209409664,
+      "needle_offset_tokens": 29462,
+      "prefill_seconds": 3.645290059968829,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 10,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 219338288,
+      "needle_offset_tokens": 13115,
+      "prefill_seconds": 44.6591589753516,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 50,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 219338328,
+      "needle_offset_tokens": 65525,
+      "prefill_seconds": 44.66994578484446,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 90,
+      "repeat": 2,
+      "status": "measured",
+      "seed": 219338368,
+      "needle_offset_tokens": 117935,
+      "prefill_seconds": 44.663159071002156,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 10,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 306513715,
+      "needle_offset_tokens": 417,
+      "prefill_seconds": 0.1955075510777533,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 50,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 306513755,
+      "needle_offset_tokens": 2037,
+      "prefill_seconds": 0.19321058690547943,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 90,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 306513795,
+      "needle_offset_tokens": 3657,
+      "prefill_seconds": 0.19349585194140673,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 10,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 309409587,
+      "needle_offset_tokens": 3284,
+      "prefill_seconds": 3.6445159632712603,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 50,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 309409627,
+      "needle_offset_tokens": 16373,
+      "prefill_seconds": 3.6463247961364686,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 90,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 309409667,
+      "needle_offset_tokens": 29462,
+      "prefill_seconds": 3.662155950907618,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 10,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 319338291,
+      "needle_offset_tokens": 13115,
+      "prefill_seconds": 44.65588346822187,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 50,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 319338331,
+      "needle_offset_tokens": 65525,
+      "prefill_seconds": 44.6191660258919,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 90,
+      "repeat": 3,
+      "status": "measured",
+      "seed": 319338371,
+      "needle_offset_tokens": 117935,
+      "prefill_seconds": 44.67013495694846,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 10,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 406513718,
+      "needle_offset_tokens": 417,
+      "prefill_seconds": 0.19669579900801182,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 50,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 406513758,
+      "needle_offset_tokens": 2037,
+      "prefill_seconds": 0.19257673015818,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 4096,
+      "depth_pct": 90,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 406513798,
+      "needle_offset_tokens": 3657,
+      "prefill_seconds": 0.19406787818297744,
+      "peak_vram_gib": 22.697515964508057,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 10,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 409409590,
+      "needle_offset_tokens": 3284,
+      "prefill_seconds": 3.6415317892096937,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 50,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 409409630,
+      "needle_offset_tokens": 16373,
+      "prefill_seconds": 3.656425727996975,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 32768,
+      "depth_pct": 90,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 409409670,
+      "needle_offset_tokens": 29462,
+      "prefill_seconds": 3.645452208817005,
+      "peak_vram_gib": 42.48757028579712,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 10,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 419338294,
+      "needle_offset_tokens": 13115,
+      "prefill_seconds": 44.66343493713066,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 50,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 419338334,
+      "needle_offset_tokens": 65525,
+      "prefill_seconds": 44.64496388612315,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    },
+    {
+      "context_tokens": 131072,
+      "depth_pct": 90,
+      "repeat": 4,
+      "status": "measured",
+      "seed": 419338374,
+      "needle_offset_tokens": 117935,
+      "prefill_seconds": 44.63712110230699,
+      "peak_vram_gib": 42.48830270767212,
+      "exact_match": false
+    }
+  ],
+  "summary": {
+    "measured": 45,
+    "correct": 0,
+    "planned": 45,
+    "by_length": {
+      "4096": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      },
+      "32768": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      },
+      "131072": {
+        "measured": 15,
+        "correct": 0,
+        "planned": 15
+      }
+    }
+  }
+}

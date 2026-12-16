@@ -1,0 +1,54 @@
+{
+  "source": "runpod_h100_layerwise_log",
+  "time_utc": "2026-12-16T06:03:36.127695+00:00",
+  "hardware": "2x NVIDIA H100 SXM 80 GB (NVLink)",
+  "dtype": "bf16",
+  "sequence_length": 2048,
+  "training_status": "finished",
+  "latest": {
+    "step": 19530,
+    "loss": 657.6165771484375,
+    "tokens": 79994880,
+    "tok_per_s": 5990.564852673437,
+    "peak_allocated_gib": 47.464492321014404,
+    "lr": 4.862217343146816e-05
+  },
+  "committed_step": 19530,
+  "target_tokens": 79994880,
+  "manifest": {
+    "format": "uint32-le",
+    "tokens": 79994880,
+    "block_size": 8192,
+    "sources": {
+      "general": 47996928,
+      "math": 31997952,
+      "code": 0
+    },
+    "sha256": "7c14dae881551eeff234433e04f2189892bf4140ca50f747be64af701edeba54",
+    "provenance": {
+      "teacher_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+      "seed": 3816,
+      "general": {
+        "local_bin": "train.bin",
+        "source_sha256": "1d304006534f5295d01b138f2618e3f66005a29073ae466edcd9c11b1cb44d96"
+      },
+      "math": {
+        "repo": "nvidia/OpenMathInstruct-2",
+        "config": null,
+        "split": "train",
+        "revision": "469216e3f46f4dacf476b382e192485ea51a143e"
+      }
+    }
+  },
+  "steady_step_count": 19430,
+  "steady_p10_tok_s": 5513.5076137049255,
+  "steady_median_tok_s": 5914.784430207112,
+  "steady_p90_tok_s": 6045.153269905657,
+  "max_training_allocated_gib": 47.467666149139404,
+  "checkpoint_save_count": 15,
+  "max_save_extra_reserved_mib": 2.0,
+  "max_save_extra_allocated_mib": 0.76171875,
+  "resume_from_step": 6,
+  "resumed_step_present": true,
+  "training_status_evidence": "TRAIN36_CHUNK_COMPLETE, final checkpoint log, commit marker and DCP metadata on S3. Wrapper finish.status and evaluation reports absent."
+}

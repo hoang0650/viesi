@@ -1,0 +1,36 @@
+{
+  "state": "verified",
+  "checkpoint_step": 19530,
+  "file": "viesi-8b-layerwise-step19530-bf16.gguf",
+  "bytes": 16994651168,
+  "format": "native_viesi_gguf_bf16_unquantized",
+  "conversion_seconds": 243.4217429747805,
+  "load_and_generate_seconds": 92.34456111397594,
+  "process_max_rss_kib": 34913344,
+  "timing_scope": "combined cold reload, tokenizer and two greedy tokens; not steady decode throughput",
+  "cpu": "x86_64",
+  "threads": 10,
+  "conversion": {
+    "format": "native_viesi_gguf",
+    "tensor_bytes": 16978362368,
+    "tensor_count": 431,
+    "quantized": false,
+    "source_step": 19530,
+    "source_format": "dcp",
+    "floating_dtype": "bfloat16",
+    "source_health": {
+      "tensor_count": 431,
+      "value_count": 8489181184,
+      "non_finite": 0
+    }
+  },
+  "cpu_smoke": {
+    "architecture": "viesi",
+    "device": "cpu",
+    "finite_logits": true,
+    "token_ids": [
+      220,
+      17
+    ]
+  }
+}
