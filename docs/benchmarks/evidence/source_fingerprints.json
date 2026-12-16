@@ -1,0 +1,7 @@
+{
+  "training_telemetry.json": "08168c97068be0b469e8d270be0ed734d43b32e2f5a5a6da12dbd95416f3b897",
+  "measured_vram.json": "725d413f598b4027410961ab66b83df64c9305b67cc10c4c7727c9a927d6970d",
+  "measured_niah_riemann_expanded_raw.json": "36556a05a450711b7729bee847f1e2c00422cfa8944a0c291341fab85bca06b1",
+  "gguf_cpu_verified.json": "90e442d4dd529cdb0b0b704748605cc7a0f833680d92daf6906b5fc9e4af6dcd",
+  "eval_sanity_80m.json": "52df32213cac147925776f7394b1f007f72228259bb88a0999792b5e1fa3d486"
+}
