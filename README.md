@@ -17,7 +17,7 @@ VIESI-8B combines recurrent state with local and global latent attention to redu
 
 ## 1. Architecture and mechanistic formulation
 
-![VIESI-8B v0.3.9 architecture: 32 Mamba-2, 2 sliding-window MLA, and 2 global MLA layers](https://raw.githubusercontent.com/hoang0650/viesi/refs/heads/0.3.9-docs/assets/viesi_8b_architecture_v039.png)
+![VIESI-8B v0.3.9 architecture: 32 Mamba-2, 2 sliding-window MLA, and 2 global MLA layers](https://raw.githubusercontent.com/hoang0650/viesi/d3e5388c8ba96dab1737139363aa2ff040d5c40a/assets/viesi_8b_architecture_v039.png)
 
 *Figure 1. The three backbone blocks group layer types for readability; the actual layers are interleaved at the zero-based indices below. The sliding ring keeps O(W) token positions, while prefill attention takes O(TW) work. The training panel shows the intended pipeline, not completed stages: the step-100 pilot used a frozen BF16 teacher; the FP8 setup, gated 4K-to-1M extension, and instruction-hierarchy SFT are not results of that pilot.*
 
