@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "viesi"
-version = "0.3.8"
+version = "0.3.9"
 description = "VIESI hybrid SSM/MLA, MoD/MoE, BitLinear, and recurrent latent depth"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,6 +42,7 @@ fast = [
 ]
 hf = ["transformers>=4.40", "safetensors>=0.4"]
 niah = ["transformers>=4.57,<5", "matplotlib>=3.8"]
+train = ["torch>=2.8", "transformers>=4.57,<5", "numpy>=1.26", "accelerate>=1.0", "datasets>=3,<5", "sympy>=1.13"]
 dev = ["pytest>=7.0", "build>=1.0", "twine>=5.0"]
 
 [project.urls]

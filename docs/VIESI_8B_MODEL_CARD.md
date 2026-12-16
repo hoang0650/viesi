@@ -78,11 +78,24 @@ BF16, batch 1, 8,192-token prefill chunks; peak allocated memory excludes alloca
 
 Number-theory scoring was strict integer exact match with greedy decoding and no tools. All 69 runs were scored; the separate NIAH pilot was 0/9. Sanity: **0 passed / 6 failed / 4 manual review / 0 execution errors**; no nonfinite weights after strict load. The WikiText-103 validation download failed, so held-out loss and perplexity are unknown. Controlled RH A/B, learned spectral gates, Lean proof pass rate, and five-domain evaluations were not measured.
 
+### Unreleased development checkpoints (not these weights)
+
+The [saved H100 results and source hashes](benchmarks/evidence/v039_h100_pilots.json) cover two separate development runs. The downloadable GGUF remains **layerwise step 19,530**. The [retrieval audit](V039_RETRIEVAL.md) describes the limits of these measurements.
+
+| Checkpoint | Verified result |
+| --- | --- |
+| E2E step 10 (one H100, BF16) | The longest tested prompt had 1,048,576 tokens. Prefill took 99.64 s, peak allocated VRAM was 42.50 GiB, and the model generated 12 tokens (4.51 tok/s over 11 cached decode steps). Passkey exact match was 0/12 across 4K–1M, including 0/1 at 1M. |
+| E2E step 10, paired 4K/32K holdout | 0/24 exact with ABF/YaRN disabled and 0/24 enabled. This is not a Riemann-prior ablation. |
+| Needle-focused E2E step 100 (two H100s, BF16) | Saved after 100 optimizer steps at 4,096 tokens per sequence (1,638,400 tokens processed). Median aggregate throughput: 546.13 tok/s over steps 11–100. Peak allocated training memory: 33.06 GiB per GPU. Final logged loss: 1.0682 (KL + CE, not perplexity). |
+| E2E step 100, 4K inline passkey probe | 0/12 exact across three needle depths. The 10/12 gate was not met; retrieval above 4K and the longest executable context remain unmeasured for step 100. |
+
+All 12 step-100 answers had seven digits. Eight were the same wrong string. The format was consistent while the retrieval gate failed. No maximum beyond the 4K test, held-out accuracy gain or post-fix GPU speedup has been established for that pilot.
+
 ## How to use the weights
 
 The release artifact is `viesi-8b-layerwise-step19530-bf16.gguf`: native VIESI BF16, 16,994,651,168 bytes (15.83 GiB), with 431 strictly converted tensors. On an x86-64 CPU using 10 configured threads, conversion took 243.42 s; cold reload plus two greedy tokens took 92.34 s; combined conversion/verification peak RSS was 33.30 GiB. Logits were finite. These are smoke measurements, not sustained decode throughput.
 
-Verify the file against `SHA256SUMS`. With a compatible CPU PyTorch 2.8 installation and Python 3.12, unpack the matching native VIESI runtime, then run:
+Verify the file against the distribution's `SHA256SUMS`. The command below requires the separate native GGUF runtime used for the layerwise conversion, with Python 3.12 and CPU PyTorch 2.8. This v0.3.9 training checkout does not contain its `native_gguf` module.
 
 ```bash
 python -m pip install -e . gguf==0.19.0 transformers==4.57.6

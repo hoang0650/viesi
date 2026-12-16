@@ -2,9 +2,9 @@
 
 **PHGroupTechs technical report | 16 December 2026**
 
-> **Release scope:** This documentation branch is based on the unchanged `v0.3.8` tag. The 36-layer VIESI-8B results below document a separate v0.4.0 research checkpoint; this branch does not ship its runtime or weights.
+> **v0.3.9 development status.** The newest end-to-end pilot scored **0/12 exact at 4K**. Longer inputs were not tested on that checkpoint. The [retrieval audit](docs/V039_RETRIEVAL.md) traces the failure, reports matched CPU controls and defines the next experiment. The [training guide](scripts/qwen3_to_viesi/README.md) describes the 36-layer runtime and gated extension procedure.
 
-The [v0.3.8 library release](https://pypi.org/project/viesi/0.3.8/), the legacy v0.3.7 checkout, and the v0.4.0 VIESI-8B development checkpoint are different artifacts. This report identifies which artifact generated each result. The model destination is `phgrouptechs/viesi-8b`.
+The [v0.3.8 library release](https://pypi.org/project/viesi/0.3.8/), the legacy v0.3.7 checkout, the VIESI-8B layerwise GGUF, and the local v0.3.9 development pilots are distinct artifacts. The [Hugging Face model repository](https://huggingface.co/phgrouptechs/viesi-8b) distributes the layerwise artifact, not the end-to-end pilot checkpoints.
 
 **Full English report:** [VIESI-8B Research Technical Report (PDF)](assets/VIESI_8B_Research_Technical_Report_EN.pdf)
 **Model metadata:** [VIESI-8B model card](docs/VIESI_8B_MODEL_CARD.md)
@@ -37,14 +37,16 @@ The recurrent state is fixed in size with respect to sequence length. Sliding ML
 
 **Conditional Riemann experiments.** ZetaSpectralRoPE initializes per-head gate $\alpha_h=0$; GUESpectralLoss is a training regularizer; VerifiableDepthBlock applies bounded iterative refinement. All are optional and off in the evaluated checkpoint. A smoke test or an integer-answer quiz is not a controlled ablation or proof of RH.
 
-**Instruction hierarchy.** `<|system|> > <|user|> > <|external_data|>`; prompt and tool spans receive `labels = -100` in the relevant training format. Tool stdout/stderr is escaped before insertion. CircuitBreakerLoss is an optional alignment objective. Python/SymPy and Lean are external verifiers. These mechanisms do not establish safety or successful tool use for the tested checkpoint.
+**Instruction hierarchy.** The SFT loader masks prompt, external data and recorded tool spans with `labels = -100`. It escapes control markers and never executes supplied code. No safety or successful tool-use result follows from this formatting.
 
 ## 2. Repository, configurations, and execution
 
 ```text
 assets/                           Release illustration and the English report PDF
 configs/                          v0.3.8 YAML presets
-src/                              v0.3.8 library implementation
+src/                              Native VIESI runtime and optional long-context kernels
+scripts/qwen3_to_viesi/            Stage 2, context extension, SFT and checkpoint loading
+benchmarks/bench_niah_1m.py        Six-length passkey and latency benchmark
 benchmarks/bench_v038.py           v0.3.8 performance benchmark
 benchmarks/bench_niah_v038.py      v0.3.8 synthetic/checkpoint NIAH benchmark
 benchmarks/generate_paper_plots.py Plotting and explicitly marked demo generation
@@ -56,16 +58,20 @@ tests/                            Release and documentation tests
 
 Release presets include `balanced`, `long_context`, `reasoning`, `formal_verification`, `fast`, `fast_e1`, `fast_e2`, and `reasoning_verified`. The historical e1/e2 experiments used SSM state sizes 64/32. Reasoning presets are not evidence that an individual checkpoint can verify proofs.
 
-### Install and validate v0.3.8
+### Install and validate the v0.3.9 checkout
 
 ```bash
-python -m pip install -e ".[hf,niah,dev]"
+python -m pip install -e ".[train,niah,dev]"
 python -m pip install python-docx pillow
 python -m pytest -q tests/test_038.py tests/test_pqc_artifact.py
 python -m pytest -q tests/test_paper_plots.py tests/test_docs_bundle.py
 python -m viesi.export.hf_export --help
 python benchmarks/bench_v038.py --help
 python benchmarks/bench_niah_v038.py --help
+python -m scripts.qwen3_to_viesi.distill_e2e --help
+python -m scripts.qwen3_to_viesi.extend_context_1m --help
+python -m benchmarks.bench_niah_1m --help
+python -m pytest -q
 ```
 
 The `--help` commands verify the local entry points. Real release benchmarks need a supported backend and suitable hardware. For CUDA configurations, the `fast` extra may be appropriate; read the package requirements and confirm actual kernel selection. A synthetic smoke run is not a trained-checkpoint retrieval or formal proof result.
@@ -80,7 +86,7 @@ python -m benchmarks.render_viesi36_measured \
 python scripts/docs/build_viesi_whitepaper_docx.py --output viesi8b-evidence.docx
 ```
 
-The evidence companion reproduces selected tables and measured figures; the complete manuscript is the linked PDF. Snapshots keep observed values and denominators and omit private execution paths and individual model replies. Original-source hashes are listed below; redacted snapshots intentionally have different hashes. No model weights or v0.4.0 training code are included in this branch.
+The evidence companion reproduces selected tables and measured figures. The linked PDF contains the complete manuscript. Snapshots keep observed values and denominators and omit private execution paths and individual model replies. Original-source hashes are listed below. Redacted snapshots have different hashes. Model weights are distributed separately.
 
 ## 3. Comparative architecture
 
@@ -91,7 +97,7 @@ The evidence companion reproduces selected tables and measured figures; the comp
 | Pure Mamba-2 [3] | Fixed-size recurrent state; no direct token-by-token KV lookup. | Scan performance depends on the kernel and workload. No matched run is available. | An SSM does not imply a safety policy. Runtime support is implementation-dependent. |
 | Jamba / Zamba2 [4–5] | An SSM is combined with attention; cache behavior depends on the attention layers. | Layer proportions and block designs differ. The family name alone does not determine cost. | Safety behavior and edge formats depend on the checkpoint and runtime. |
 
-This compares mechanisms, not model quality. A quantitative comparison needs a matched checkpoint, hardware, tokenizer protocol, and kernel configuration.
+There is no matched 8B comparison. The [small CPU controls](docs/V039_RETRIEVAL.md#matched-cpu-controls) hold trainable parameters, input tokens, precision and hardware fixed. They expose weak key binding in a short synthetic task and cannot establish an 8B ranking.
 
 ## 4. Experimental studies
 
@@ -279,6 +285,20 @@ Costs use the historical $0.89/hour RTX rate and scale the observed wall time; t
 Three thousand steps, seeds 0 and 1. V0 had lower validation perplexity and higher training throughput than V1–V3 in this historical experiment. The RoPE workaround affected memory measurements; the v0.3.7 fix was not remeasured here.
 
 ![Historical RH prior ablation](docs/benchmarks/v036_rh_ablation.png)
+
+### Study 6 - v0.3.9 end-to-end pilots (16 December 2026)
+
+The [H100 evidence summary](docs/benchmarks/evidence/v039_h100_pilots.json) records six source hashes. These are separate pilots with different training schedules. The Hub GGUF remains the layerwise step 19,530 model. Neither the loss values nor the two 1M prefill times isolate a change in architecture or runtime.
+
+| Run | Measured result |
+| --- | --- |
+| E2E smoke, step 10, H100 BF16 | On one H100, the longest tested input was 1,048,576 tokens: 99.64 s prefill, 42.50 GiB peak allocated, 12 generated tokens, and 4.51 tok/s over 11 cached decode steps. |
+| Step 10 passkey retrieval | 0/12 exact overall across 4K–1M, including 0/1 at 1M. A separate paired 4K/32K holdout scored 0/24 with ABF/YaRN off and 0/24 with it on. |
+| Needle-focused pilot, step 100, 2 x H100 | 100 optimizer steps at 4,096 tokens per sequence, 1,638,400 tokens processed, 546.13 aggregate tok/s (median over steps 11–100), and 33.06 GiB peak allocated per GPU. |
+| Step 100 optimization and DCP | Final logged KL + CE loss 1.0682; global pre-clip gradient norm 5.07. Step 100 was saved; saving added 1.14 MiB allocated and 2.00 MiB reserved. |
+| Step 100 passkey retrieval | 0/12 exact on the deterministic 4K inline probe across 10%, 50%, and 90% depths. The 10/12 gate was not met; longer contexts and maximum executable context were not measured for step 100. |
+
+All 12 step-100 outputs had seven digits. Only five strings appeared, and eight responses were `7999444`. Six answers started with the correct digit. The repeated output across different keys warrants testing whether the answer depends on the planted value. The inline diagnostic and step-10 holdout use different prompts. No improvement in exact recall has been measured.
 
 ## 5. Limitations and threats to validity
 

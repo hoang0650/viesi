@@ -3,3 +3,25 @@ include benchmarks/bench_v038.py benchmarks/acceptance_038.py
 recursive-include configs *.yaml
 recursive-include tests *.py
 include benchmarks/bench_niah_v038.py benchmarks/niah_global.py
+include benchmarks/bench_niah_1m.py
+include benchmarks/bench_retrieval_controls.py benchmarks/summarize_v039.py
+include docs/V039_RETRIEVAL.md
+include docs/benchmarks/evidence/v039_h100_pilots.json docs/benchmarks/evidence/v039_cpu_controls.json
+recursive-include scripts/llama3_to_viesi *.py
+recursive-include scripts/qwen3_to_viesi *.py *.md
+include benchmarks/generate_paper_plots.py benchmarks/render_viesi36_measured.py
+include scripts/docs/build_viesi_whitepaper_docx.py docs/VIESI_8B_MODEL_CARD.md
+include assets/VIESI_8B_Research_Technical_Report_EN.pdf
+include docs/benchmarks/v036_speed_memory.png docs/benchmarks/v036_rh_ablation.png
+include docs/benchmarks/v040-measured/niah_128k_heatmap.png
+include docs/benchmarks/v040-measured/viesi36_exact_match_EN.png
+include docs/benchmarks/v040-measured/viesi36_training_telemetry_EN.png
+include docs/benchmarks/v040-measured/viesi_8b_dashboard.png
+include docs/benchmarks/v040-measured/vram_vs_context.png
+include docs/benchmarks/evidence/eval_sanity_summary.json
+include docs/benchmarks/evidence/gguf_cpu_verified.json
+include docs/benchmarks/evidence/measured_niah_expanded.json
+include docs/benchmarks/evidence/measured_niah_riemann_summary.json
+include docs/benchmarks/evidence/measured_vram.json
+include docs/benchmarks/evidence/source_fingerprints.json
+include docs/benchmarks/evidence/training_telemetry.json

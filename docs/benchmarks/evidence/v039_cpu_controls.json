@@ -1,0 +1,331 @@
+{
+  "device": "cpu",
+  "threads": 1,
+  "dtype": "float32",
+  "torch_version": "2.15.0+cpu",
+  "steps": 160,
+  "train_length": 48,
+  "batch": 16,
+  "rows": [
+    {
+      "variant": "transformer",
+      "seed": 11,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 18426,
+      "optimizer_state_bytes": 198876,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 30,
+          "both_correct": 1,
+          "all_three_correct": 1,
+          "prediction_changed": 2,
+          "cache_bytes": 36864,
+          "prefill_ms": 3.869,
+          "cached_step_ms": 3.175
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 14,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 2,
+          "cache_bytes": 73728,
+          "prefill_ms": 6.181,
+          "cached_step_ms": 4.355
+        }
+      ]
+    },
+    {
+      "variant": "mamba2",
+      "seed": 11,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 11799,
+      "optimizer_state_bytes": 198924,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 32,
+          "both_correct": 5,
+          "all_three_correct": 4,
+          "prediction_changed": 23,
+          "cache_bytes": 3456,
+          "prefill_ms": 7.384,
+          "cached_step_ms": 3.927
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 29,
+          "both_correct": 3,
+          "all_three_correct": 1,
+          "prediction_changed": 22,
+          "cache_bytes": 3456,
+          "prefill_ms": 11.297,
+          "cached_step_ms": 3.968
+        }
+      ]
+    },
+    {
+      "variant": "mamba2_mha",
+      "seed": 11,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 13785,
+      "optimizer_state_bytes": 198900,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 22,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 20160,
+          "prefill_ms": 4.719,
+          "cached_step_ms": 3.21
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 20,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 3,
+          "cache_bytes": 38592,
+          "prefill_ms": 7.304,
+          "cached_step_ms": 4.239
+        }
+      ]
+    },
+    {
+      "variant": "viesi",
+      "seed": 11,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 15258,
+      "optimizer_state_bytes": 198916,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 17,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 4876,
+          "prefill_ms": 4.334,
+          "cached_step_ms": 3.14
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 17,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 6412,
+          "prefill_ms": 5.814,
+          "cached_step_ms": 3.263
+        }
+      ]
+    },
+    {
+      "variant": "viesi_rope",
+      "seed": 11,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 14144,
+      "optimizer_state_bytes": 198916,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 18,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 4876,
+          "prefill_ms": 5.585,
+          "cached_step_ms": 4.466
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 17,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 6412,
+          "prefill_ms": 6.3,
+          "cached_step_ms": 3.909
+        }
+      ]
+    },
+    {
+      "variant": "transformer",
+      "seed": 29,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 19485,
+      "optimizer_state_bytes": 198876,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 23,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 3,
+          "cache_bytes": 36864,
+          "prefill_ms": 3.93,
+          "cached_step_ms": 3.172
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 16,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 1,
+          "cache_bytes": 73728,
+          "prefill_ms": 4.925,
+          "cached_step_ms": 3.332
+        }
+      ]
+    },
+    {
+      "variant": "mamba2",
+      "seed": 29,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 11953,
+      "optimizer_state_bytes": 198924,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 21,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 3456,
+          "prefill_ms": 5.995,
+          "cached_step_ms": 3.918
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 18,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 3456,
+          "prefill_ms": 7.282,
+          "cached_step_ms": 3.194
+        }
+      ]
+    },
+    {
+      "variant": "mamba2_mha",
+      "seed": 29,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 14997,
+      "optimizer_state_bytes": 198900,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 24,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 4,
+          "cache_bytes": 20160,
+          "prefill_ms": 4.459,
+          "cached_step_ms": 3.328
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 19,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 6,
+          "cache_bytes": 38592,
+          "prefill_ms": 6.224,
+          "cached_step_ms": 3.301
+        }
+      ]
+    },
+    {
+      "variant": "viesi",
+      "seed": 29,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 15197,
+      "optimizer_state_bytes": 198916,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 40,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 4876,
+          "prefill_ms": 4.272,
+          "cached_step_ms": 3.258
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 33,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 6412,
+          "prefill_ms": 5.785,
+          "cached_step_ms": 3.183
+        }
+      ]
+    },
+    {
+      "variant": "viesi_rope",
+      "seed": 29,
+      "parameters": 24840,
+      "train_tokens": 122880,
+      "train_tok_s": 14113,
+      "optimizer_state_bytes": 198916,
+      "evaluations": [
+        {
+          "length": 48,
+          "trials": 128,
+          "correct": 31,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 4876,
+          "prefill_ms": 4.987,
+          "cached_step_ms": 4.102
+        },
+        {
+          "length": 96,
+          "trials": 128,
+          "correct": 27,
+          "both_correct": 0,
+          "all_three_correct": 0,
+          "prediction_changed": 0,
+          "cache_bytes": 6412,
+          "prefill_ms": 6.625,
+          "cached_step_ms": 4.256
+        }
+      ]
+    }
+  ]
+}

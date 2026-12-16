@@ -1,0 +1,124 @@
+{
+  "source_sha256": {
+    "v039_step10_h100_short.json": "3cf9bb77ab246ab1f5678a0942882cdfabac1ab1c901d52a9286d61c9bf02245",
+    "v039_step10_h100_extended.json": "095efe2d38945bbd751e99c63f595cf1460c4756b17517dfeba05b10c91463aa",
+    "v039_step10_h100_rope_off.json": "043abaa10a07ef21c39c11d9896d4d54d9e7617a811b2e075e1a83ab41638cf4",
+    "v039_step10_h100_rope_on.json": "f010f71a7060b1a4fa1f784c45adc079844a7fd3f2d7b6a0c66d72a24a615091",
+    "v039_needle_4k_step100_pilot_summary.json": "196ea97de4741e4c4f461c66fdf7ebe42172a0ee91122f74fae6a2709c49945d",
+    "v039_needle_4k_step100_probe.json": "b8d231f9df13b807e183dce8883a809ab082b98e9ef10c365fac01b366eb4aa5"
+  },
+  "step_10": {
+    "gpu": "NVIDIA H100 80GB HBM3",
+    "dtype": "bfloat16",
+    "chunk_size": 8192,
+    "unscaled": {
+      "attempted": 12,
+      "measured": 12,
+      "passed": 0,
+      "errors": 0,
+      "accuracy": 0.0
+    },
+    "by_length": {
+      "4096": {
+        "attempted": 3,
+        "measured": 3,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      },
+      "32768": {
+        "attempted": 3,
+        "measured": 3,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      },
+      "131072": {
+        "attempted": 3,
+        "measured": 3,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      },
+      "262144": {
+        "attempted": 1,
+        "measured": 1,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      },
+      "524288": {
+        "attempted": 1,
+        "measured": 1,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      },
+      "1048576": {
+        "attempted": 1,
+        "measured": 1,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0
+      }
+    },
+    "longest_prompt": {
+      "context_tokens": 1048576,
+      "depth_pct": 50,
+      "generated_tokens": 12,
+      "prefill_seconds": 99.63707874063402,
+      "peak_allocated_gib": 42.49513864517212,
+      "peak_reserved_gib": 48.53515625,
+      "decode_steps": 11,
+      "decode_tok_s": 4.506229023117642,
+      "exact_match": false
+    },
+    "paired_holdout": {
+      "rope_off": {
+        "attempted": 24,
+        "measured": 24,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0,
+        "accepted": false
+      },
+      "rope_on": {
+        "attempted": 24,
+        "measured": 24,
+        "passed": 0,
+        "errors": 0,
+        "accuracy": 0.0,
+        "accepted": false
+      }
+    }
+  },
+  "step_100": {
+    "tokens": 1638400,
+    "seq_len": 4096,
+    "loss": 1.068199634552002,
+    "grad_norm_before_clip": 5.065757751464844,
+    "peak_allocated_gib": 33.05791759490967,
+    "median_tok_s_after_warmup": 546.1307886669094,
+    "checkpoint": {
+      "checkpoint_step": 100,
+      "checkpoint_extra_allocated_gib": 0.0011157989501953125,
+      "checkpoint_extra_reserved_gib": 0.001953125
+    },
+    "inline": {
+      "schema": "viesi-inline-4k-v1",
+      "total": 12,
+      "passed": 0,
+      "depth_counts": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "seven_digit_outputs": 12,
+      "seven_digit_first_matches": 6,
+      "unique_outputs": 5,
+      "most_common_output_count": 8,
+      "modal_seven_digits": "7999444"
+    },
+    "longer_context_tested": false
+  }
+}

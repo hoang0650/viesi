@@ -151,8 +151,64 @@ def _prepare_dt(
 
 
 def _negative_A(A: torch.Tensor) -> torch.Tensor:
-    """``A_log`` (positive) -> the negative decay the fused kernel consumes."""
+    """Map the unconstrained A_log parameter to the kernel's negative rate."""
     return -F.softplus(A.float())
+
+
+def bias_half_lives(A_log, dt_bias):
+    """Token half-lives at zero input-dependent dt, using the actual SSD recurrence."""
+    return math.log(2) / (-_negative_A(A_log) * F.softplus(dt_bias.float()))
+
+
+@torch.no_grad()
+def ensure_long_horizon_ssm_heads_(model, max_target_len=1_048_576, fraction=0.25):
+    """Seed the slowest heads once at the layerwise -> E2E boundary.
+
+    Preserve head ordering and split the log-rate correction equally between
+    softplus(A_log) and softplus(dt_bias). Only these tiny vectors are gathered
+    under FSDP2. The learned, input-dependent dt can still change the horizon.
+    """
+    if not 0 <= fraction <= 1 or not math.isfinite(max_target_len) or max_target_len < 1:
+        raise ValueError("Invalid fraction or target length")
+    if not fraction:
+        return model
+
+    def full(p):
+        if not hasattr(p, "full_tensor"):
+            return p
+        # FSDP CPU offload leaves storage on host even with an NCCL mesh.
+        # Stage just the small local rate shard on the collective device.
+        if p.device.type != p.device_mesh.device_type:
+            p = p.to(device=p.device_mesh.device_type)
+        return p.full_tensor()
+
+    def write(p, values):
+        values = values.to(p.dtype)
+        if hasattr(p, "placements"):
+            from torch.distributed.tensor import distribute_tensor
+            values = distribute_tensor(values, p.device_mesh, p.placements)
+            p.to_local().copy_(values.to_local())
+        else:
+            p.copy_(values)
+
+    for block in model.modules():
+        if not isinstance(block, Mamba2Block):
+            continue
+        a, bias = full(block.A_log).float().clone(), full(block.dt_bias).float().clone()
+        half = bias_half_lives(a, bias)
+        if not torch.isfinite(half).all() or (half <= 0).any():
+            raise ValueError("Invalid Mamba decay parameters")
+        count = max(1, round(fraction * block.nheads))
+        indices = half.argsort(descending=True, stable=True)[:count]
+        upper = min(float(max_target_len), 1_000_000.0)
+        target = torch.logspace(math.log10(upper), math.log10(upper / 10),
+                                count, device=a.device, dtype=torch.float32)
+        scale = (half[indices] / target).sqrt()
+        for vector, param in ((a, block.A_log), (bias, block.dt_bias)):
+            rate = F.softplus(vector[indices]) * scale
+            vector[indices] = rate + torch.log(-torch.expm1(-rate))
+            write(param, vector)
+    return model
 
 
 def _as_grouped(B: torch.Tensor, nheads: int) -> torch.Tensor:
@@ -412,13 +468,19 @@ def _probe_backend() -> str:
         return "pytorch"
     if not torch.cuda.is_available():
         return "pytorch"
-    torch.manual_seed(0)
-    x = torch.randn(1, 8, 2, 4, device="cuda", dtype=torch.float32)
-    dt = torch.rand(1, 8, 2, device="cuda", dtype=torch.float32) + 0.1
-    A = torch.arange(1, 3, device="cuda", dtype=torch.float32)
-    B = torch.randn(1, 8, 4, device="cuda", dtype=torch.float32)
-    C = torch.randn(1, 8, 4, device="cuda", dtype=torch.float32)
-    D = torch.ones(2, device="cuda", dtype=torch.float32)
+    return _check_ssm_kernels(forced, "cuda")
+
+
+def _check_ssm_kernels(forced: str, device: str) -> str:
+    # This may be the first forward after restoring a training checkpoint.
+    # Keep probe fixtures independent of the caller's per-step RNG stream.
+    rng = torch.Generator(device=device).manual_seed(0)
+    x = torch.randn(1, 8, 2, 4, device=device, dtype=torch.float32, generator=rng)
+    dt = torch.rand(1, 8, 2, device=device, dtype=torch.float32, generator=rng) + 0.1
+    A = torch.arange(1, 3, device=device, dtype=torch.float32)
+    B = torch.randn(1, 8, 4, device=device, dtype=torch.float32, generator=rng)
+    C = torch.randn(1, 8, 4, device=device, dtype=torch.float32, generator=rng)
+    D = torch.ones(2, device=device, dtype=torch.float32)
     # Sequential reference is the spec the fused kernel is checked against.
     ref, _ = pytorch_ssd_sequential(x, dt, A, B, C, D, None)
     a_neg = _negative_A(A)
@@ -427,8 +489,8 @@ def _probe_backend() -> str:
         if got is not None and torch.allclose(got[0], ref, rtol=1e-2, atol=1e-2):
             return "mamba_ssm"
     if forced in {"auto", "fla"}:
-        b1 = torch.randn(1, 8, 1, device="cuda", dtype=torch.float32)
-        c1 = torch.randn(1, 8, 1, device="cuda", dtype=torch.float32)
+        b1 = torch.randn(1, 8, 1, device=device, dtype=torch.float32, generator=rng)
+        c1 = torch.randn(1, 8, 1, device=device, dtype=torch.float32, generator=rng)
         ref1, _ = pytorch_ssd_sequential(x, dt, A, b1, c1, D, None)
         got1 = _fla_ssd(x, dt, A, b1, c1, D, None)
         if got1 is not None and torch.allclose(got1[0], ref1, rtol=1e-2, atol=1e-2):
@@ -452,7 +514,11 @@ def ssd_scan(
     if x.shape[1] == 1:
         x1 = x[:, 0]
         dt1 = dt[:, 0].float()
-        h0 = x.new_zeros(x.shape[0], x.shape[2], x.shape[3], B.shape[-1]) if state is None else state
+        # Match the reference chunk scan's FP32 accumulator. Rounding slow
+        # decays into BF16 state after every step can freeze the recurrence.
+        h0 = state
+        if h0 is None:
+            h0 = x.new_zeros((x.shape[0], x.shape[2], x.shape[3], B.shape[-1]), dtype=torch.float32)
         if backend == "mamba_ssm":
             got = _mamba_step(x1, dt1, a_neg, B[:, 0], C[:, 0], D, h0, dt_bias=dt_bias, dt_softplus=dt_softplus)
             if got is not None:
@@ -636,6 +702,13 @@ class Mamba2Block(nn.Module):
         out = x + self.out_proj(self.dropout(y))
         if not use_cache and state is None:
             return out
+        if length > 1:
+            # SSD backends may return a view into an entire chunk's states.
+            # A detached view would pin that workspace in every cached layer.
+            # Preserve the in-place single-token path and its static addresses.
+            new_ssm = new_ssm.detach().clone(memory_format=torch.contiguous_format)
+            if state is None or new_conv is not state[0]:
+                new_conv = new_conv.detach().clone(memory_format=torch.contiguous_format)
         if state is None:
             return out, (new_conv.detach(), new_ssm.detach())
         conv_out = new_conv if new_conv is state[0] else new_conv.detach()
@@ -666,11 +739,11 @@ def _pytorch_causal_conv(
     if state is None:
         context = F.pad(x_t, (width - 1, 0))
         y = F.conv1d(context, weight, bias, groups=x_t.shape[1])
-        return y.transpose(1, 2), context[:, :, -(width - 1) :].contiguous()
+        return y.transpose(1, 2), context[:, :, x_t.shape[-1]:].contiguous()
     context = torch.cat((state.to(dtype=x.dtype), x_t), dim=-1)
     y = F.conv1d(context, weight, bias, groups=x_t.shape[1])
     # Clone before copy_: the tail aliases ``state``.
-    tail = context[:, :, -(width - 1) :].clone()
+    tail = context[:, :, x_t.shape[-1]:].clone()
     if state.shape == tail.shape and state.dtype == tail.dtype:
         state.copy_(tail)
         new_state = state
@@ -696,7 +769,7 @@ def _causal_conv(
 
 def _causal_conv1d(x_t, weight, bias, state, width):
     """Fused conv. Multi-token chunks with a state use ``causal_conv1d_fn(initial_states=...)``."""
-    if not x_t.is_cuda or active_ssm_backend() != "mamba_ssm":
+    if width == 1 or not x_t.is_cuda or active_ssm_backend() != "mamba_ssm":
         return None
     try:
         w = weight.squeeze(1)

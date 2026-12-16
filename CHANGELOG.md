@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.9 (development)
+
+- Add optional chunked Global MLA paths, FlashAttention dispatch and FP8 latent KV cache. Legacy configurations retain their prior positional behavior.
+- Add optional local Qwen RoPE, global ABF/YaRN, and a slow-head initialization experiment. A configured context length is not a validated memory horizon or recall guarantee.
+- Add source-distributed FSDP2 end-to-end KL/CE distillation, DCP stage transition and resume, sequence-parallel context curriculum, and answer-only masked SFT.
+- Fix truncated logit suffixes across chunks, dynamic window storage retention, single-token reference state precision, width-one convolution history and RNG changes during kernel selection.
+- Remove redundant sparse KL/CE tiles and single-tile recomputation. Reject changed AdamW tensor shapes, dtypes and stage configurations on resume. Recheck the source retrieval gate for long SFT.
+- Add bounded passkey evaluation, matched tiny CPU controls and a [retrieval audit](docs/V039_RETRIEVAL.md). Step 100 scored 0/12 at 4K. An older step-10 H100 case completed 1M prefill in 99.64 s and missed the key. No trained weights are included.
+
 ## 0.3.8
 
 - Store projected K/V in the static MLA ring. Use FlashAttention KV-cache decode when supported and a PyTorch SDPA fallback without changing model parameter keys.
