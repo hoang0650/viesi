@@ -12,6 +12,7 @@ recursive-include scripts/qwen3_to_viesi *.py *.md
 include benchmarks/generate_paper_plots.py benchmarks/render_viesi36_measured.py
 include scripts/docs/build_viesi_whitepaper_docx.py docs/VIESI_8B_MODEL_CARD.md
 include assets/VIESI_8B_Research_Technical_Report_EN.pdf
+include assets/viesi_8b_architecture_v039.png
 include docs/benchmarks/v036_speed_memory.png docs/benchmarks/v036_rh_ablation.png
 include docs/benchmarks/v040-measured/niah_128k_heatmap.png
 include docs/benchmarks/v040-measured/viesi36_exact_match_EN.png
