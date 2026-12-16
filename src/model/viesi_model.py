@@ -30,6 +30,7 @@ class ViesiCache:
 _LONG_CONTEXT_KEYS = (
     "long_context_rope", "rope_theta", "global_rope_theta", "yarn_factor",
     "yarn_beta_fast", "yarn_beta_slow", "yarn_original_context", "global_kv_dtype",
+    "global_retrieval_heads", "global_retrieval_scale",
 )
 
 
@@ -87,8 +88,18 @@ class ViesiConfig:
     yarn_beta_slow: float = 1.0
     yarn_original_context: int = 32768
     global_kv_dtype: str = "native"
+    global_retrieval_heads: int = 0
+    global_retrieval_scale: float = 1.0
 
     def validate_long_context(self):
+        if (type(self.global_retrieval_heads) is not int
+                or not 0 <= self.global_retrieval_heads <= self.num_heads
+                or (self.global_retrieval_heads and not self.global_mla_indices)):
+            raise ValueError("global_retrieval_heads must fit the configured Global MLA layers")
+        if (type(self.global_retrieval_scale) not in (int, float)
+                or not math.isfinite(self.global_retrieval_scale) or self.global_retrieval_scale <= 0
+                or (not self.global_retrieval_heads and self.global_retrieval_scale != 1)):
+            raise ValueError("global_retrieval_scale requires retrieval heads and a finite positive gain")
         if self.global_kv_dtype not in ("native", "fp8"):
             raise ValueError("global_kv_dtype must be 'native' or 'fp8'")
         if not isinstance(self.long_context_rope, bool):
@@ -344,6 +355,8 @@ class ViesiModel(nn.Module):
                 mla.rotary = rope if cfg.long_context_rope else None
                 if mla.use_global_mla:
                     mla.global_kv_dtype = cfg.global_kv_dtype
+                    mla.global_retrieval_heads = cfg.global_retrieval_heads
+                    mla.global_retrieval_scale = cfg.global_retrieval_scale
         if options:
             self.config = cfg
 

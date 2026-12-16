@@ -2,6 +2,95 @@
 
 **Decision on 16 December 2026. Keep the 4K gate closed.** The first research priority is to make the queried key select the correct distant value. The model already has a route to the early tokens. It has yet to show reliable use of that route. There is no evidence for an 8B advantage over other architectures.
 
+## Post-tag CPU experiment with supervised Global MLA
+
+**The 8B gate remains closed at 0/12.** A 69,078-parameter VIESI learned to
+copy one seven-digit record at 4,096 byte tokens. It failed to reliably select
+between two records. The [16 CPU runs](benchmarks/evidence/mla_retrieval_cpu.json)
+use random initial weights, a byte vocabulary and synthetic text. None can
+authorize a context extension. The historical H100 measurements below are unchanged.
+
+### What changed
+
+* The optional `--global-retrieval-heads 1` designates the first head of each
+  Global MLA layer for content lookup. It uses the existing Q/K/V weights and
+  latent cache. These heads skip rotary phases when RoPE is enabled. Other heads
+  retain their configured positions. `--global-retrieval-scale` multiplies the
+  designated queries after QK normalization. It defaults to 1. With RoPE off
+  and gain 1, the forward computation stays the same. The extra learning signal
+  is the intervention measured in the aligned variant.
+* `--retrieval-weight 0.35` adds source-position cross-entropy to Stage 2.
+  For a supervised token at position t, the query at t−1 must locate its
+  corresponding digit or token group in the planted record. MQAR follows the
+  requested key order. The formatter checks token boundaries and matching
+  IDs. It rejects ambiguous splits. The auxiliary loss uses causal FP32
+  scores only for annotated rows, averages over content heads and global
+  layers, and normalizes by aligned tokens across data ranks per microbatch.
+  This adds training work and a count reduction. Inference gets only token IDs.
+* `--varied-passkeys` varies field names, record wording, questions and answer
+  cues. It restricts passkey language-model supervision to the answer,
+  including the initial space and EOS. The document and MQAR streams retain
+  their normal supervision. This flag bundles two changes, so these results
+  cannot isolate the effects of wording diversity and answer masking.
+* All options are opt-in. Parameter names, optimizer grouping, cache layout,
+  exact-match scoring and checkpoint gates are unchanged. A new experiment
+  starts from model-only transfer. Exact resume requires the original flags
+  and configuration. Extension inherits the DCP's content heads and gain.
+
+### Results and limits
+
+The [CPU diagnostic](../benchmarks/bench_mla_retrieval.py) uses one Mamba-2
+layer with convolution width 12, then one two-head Global MLA layer. Width is
+48 and latent width is 24. Each run used 500 AdamW updates, 512,000 input
+tokens, FP32 and one CPU thread. The batches use seed 401 across initializations.
+Training used one code per example with no other digits, no teacher and no
+document or MQAR mixture. The full 36-layer training recipe remains unmeasured.
+
+At evaluation the runner calls the existing inline probe, prefills all 4,096
+tokens and generates greedily with the unchanged 12-token limit and EOS rule.
+It repeats each case after replacing all seven digits, then checks the 4K
+subset of the separate prompt suite. No measured test code occurred in the
+corresponding training stream. The same 12 prompts recur across initializations.
+Both existing suites were inspected during development, so a new blind set
+is necessary for claims of generalization.
+
+* **Short synthetic warm-up.** For seeds 11 and 29, CE alone scored 0/12
+  each. Alignment at gain 1 scored 12/12 each, including changed codes, but
+  only 4/12 and 11/12 on alternate wording. Gain 1.5 scored 11/12 each on
+  the inline prompts and 9/12 and 8/12 on alternate wording.
+* **Original Stage 2 passkey formatter.** Both baselines scored 0/12.
+  Alignment alone reached 2/12 and 0/12 inline and 1/12 and 0/12 on
+  alternate wording. Low training loss did not predict long-context accuracy.
+* **Varied, answer-only passkeys with alignment at gain 1.** Seeds 11, 29, 73
+  and 101 each scored 12/12 inline, 12/12 after changing the code, and 12/12
+  on alternate wording. The matched CE-only controls at seeds 11 and 29
+  scored 0/12 on all three. Both variants stored 396,864 bytes of mixer
+  cache. Training throughput for those two seeds was 20,308 and 20,775
+  tokens/s with alignment versus 21,445 and 18,259 without it. These shared
+  CPU timings are noisy. The JSON reports prefill and cached decode separately.
+  Peak process memory and GPU performance were not measured.
+* **New two-receipt challenge after freezing the recipe.** Seeds 73 and 101
+  scored 12/12 and 9/12 with one record and new filler. With two records,
+  changing only the requested name gave **0/12 pairs correct for each seed**.
+  Only one of the 48 individual answers was correct. The next bottleneck is
+  binding a query to the intended record when another plausible code competes.
+
+To reproduce the four groups locally, use the installed checkout and a CPU.
+
+```bash
+python -m benchmarks.bench_mla_retrieval --output outputs/short.json
+python -m benchmarks.bench_mla_retrieval --recipe stage2-passkey --variants baseline aligned --output outputs/original.json
+python -m benchmarks.bench_mla_retrieval --recipe varied-passkey --variants aligned baseline --output outputs/varied.json
+python -m benchmarks.bench_mla_retrieval --recipe varied-passkey --variants aligned --seeds 73 101 --challenge --output outputs/receipts.json
+```
+
+For the next CPU comparison, add paired training examples where only the
+requested key changes. Require at least 10/12 correct pairs on new wording
+without losing single-record accuracy. A separately authorized 8B experiment
+should compare the unchanged Stage 2 control, alignment alone, varied
+passkeys alone and both together at the matched budget below. Keep the
+original 10/12 checkpoint gate, then check every independent 4K–32K cell.
+
 ## What the H100 reports establish
 
 The [aggregate and six original SHA-256 hashes](benchmarks/evidence/v039_h100_pilots.json) separate the pilots from the [layerwise step 19,530 GGUF](VIESI_8B_MODEL_CARD.md). No GPU measurement was taken after these code changes.

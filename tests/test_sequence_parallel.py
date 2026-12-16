@@ -9,7 +9,7 @@ import torch.multiprocessing as mp
 import torch.nn.functional as F
 
 
-def _parallel_worker(rank, tmp):
+def _parallel_worker(rank, tmp, retrieval):
     # Spawn starts a fresh interpreter, outside pytest's conftest lifecycle.
     import conftest  # noqa: F401
 
@@ -32,6 +32,9 @@ def _parallel_worker(rank, tmp):
                           latent=16, interval=2, global_layers=(3,), qk_norm=True)
         cfg.sliding_window = 5
         cfg.long_context_rope = True
+        if retrieval:
+            cfg.global_retrieval_heads = 1
+            cfg.global_retrieval_scale = 1.5
         cfg.yarn_factor = 32.
         ref = StageModel(ViesiModel(cfg), checkpoint_layers=False)
         source = base / "step_00019530"
@@ -83,5 +86,6 @@ def _parallel_worker(rank, tmp):
 
 
 @pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_available(), reason="requires Gloo")
-def test_ulysses_matches_full_student(tmp_path):
-    mp.spawn(_parallel_worker, args=(tmp_path.resolve(),), nprocs=2)
+@pytest.mark.parametrize("retrieval", [False, True])
+def test_ulysses_matches_full_student(tmp_path, retrieval):
+    mp.spawn(_parallel_worker, args=(tmp_path.resolve(), retrieval), nprocs=2)

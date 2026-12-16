@@ -114,7 +114,26 @@ def _prefix_blocks(cache, latent, begin, tile):
         yield from latent[:, :begin].split(tile, dim=1)
 
 
-def global_attention(layer, q, latent, cache, use_cache):
+def retrieval_loss(q, k, pairs):
+    """Sum source-position CE over annotated answers, averaging over content heads.
+
+    pairs[b, i] = (destination, source), with (-1, -1) padding. A destination
+    at t is predicted by query t-1. Only these rows need explicit FP32 scores.
+    The caller normalizes once across data ranks and Global MLA layers.
+    """
+    dst, src = pairs.unbind(-1)
+    pos = (dst - 1).clamp_min(0)
+    rows = q.gather(2, pos[:, None, :, None].expand(-1, q.size(1), -1, q.size(3)))
+    with torch.autocast(device_type=q.device.type, enabled=False):
+        scores = (rows.float() @ k.float().transpose(-1, -2)) * (q.size(-1) ** -0.5)
+        future = torch.arange(k.size(2), device=q.device) > pos[:, None, :, None]
+        scores = scores.masked_fill(future, -torch.inf)
+        targets = src[:, None, :].expand(-1, q.size(1), -1)
+        return F.cross_entropy(scores.flatten(0, 2), targets.reshape(-1),
+                               ignore_index=-1, reduction="sum") / q.size(1)
+
+
+def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None):
     """Stream strictly past KV blocks and a square causal diagonal for each query block.
 
     Exact attention still takes quadratic FLOPs. Workspace for inference stays
@@ -122,6 +141,10 @@ def global_attention(layer, q, latent, cache, use_cache):
     """
     prefix = cache.length if cache is not None else 0
     dropout = layer.dropout_p if layer.training else 0.0
+    if retrieval is not None:
+        heads = layer.global_retrieval_heads
+        if not heads or cache is not None or use_cache:
+            raise ValueError("Retrieval supervision requires uncached Global MLA with retrieval heads")
     if cache is not None and cache.dtype != layer.global_kv_dtype:
         raise ValueError("Start a fresh cache after changing global_kv_dtype")
     if torch.is_grad_enabled() and q.is_cuda and cache is None and not use_cache:
@@ -131,19 +154,26 @@ def global_attention(layer, q, latent, cache, use_cache):
 
         k, v = _project(layer, latent, 0)
         with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION]):
-            return F.scaled_dot_product_attention(
+            output = F.scaled_dot_product_attention(
                 layer.rotate(q, 0), k, v, is_causal=True, dropout_p=dropout
-            ), None
+            )
+        if retrieval is not None:
+            return output, retrieval_loss(q[:, :heads], k[:, :heads], retrieval)
+        return output, None
 
     flash = _flash_kernel(q) if not dropout else None
     q_tile, k_tile = (_FLASH_TILE, _FLASH_TILE) if flash else (_QUERY_TILE, _KEY_TILE)
     outputs = []
+    annotated_keys = []
     for begin in range(0, q.shape[-2], q_tile):
         end = min(begin + q_tile, q.shape[-2])
         qr = layer.rotate(q[:, :, begin:end], prefix + begin)
         # Initialize with the diagonal, which always has at least one valid
         # key per row. Every prefix block can then use non-causal FlashAttention.
         k, v = _project(layer, latent[:, begin:end], prefix + begin)
+        if retrieval is not None:
+            # Diagonal tiles cover every key once, including the shorter tail.
+            annotated_keys.append(k[:, :heads])
         out, lse = _tile(qr, k, v, True, flash, dropout)
         offset = 0
         for part in _prefix_blocks(cache, latent, begin, k_tile):
@@ -154,8 +184,11 @@ def global_attention(layer, q, latent, cache, use_cache):
             lse = total
             offset += part.shape[1]
         outputs.append(out.to(q.dtype))
+    result = outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)
+    if retrieval is not None:
+        return result, retrieval_loss(q[:, :heads], torch.cat(annotated_keys, dim=2), retrieval)
     if use_cache:
         if cache is None:
             cache = GlobalLatentCache(dtype=layer.global_kv_dtype)
         cache.append(latent)
-    return (outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)), cache
+    return result, cache

@@ -1,0 +1,735 @@
+{
+  "schema": "viesi-tiny-byte-retrieval-aggregate-v1",
+  "device": "cpu",
+  "torch": "2.15.0+cpu",
+  "dtype": "float32",
+  "threads": 1,
+  "steps": 500,
+  "eval_length": 4096,
+  "depths": [
+    10,
+    50,
+    90
+  ],
+  "trials_per_depth": 4,
+  "tokenizer": "UTF-8 bytes plus EOS",
+  "training_data_seed": 401,
+  "checkpoint_gate_eligible": false,
+  "variants": {
+    "baseline": {
+      "retrieval_heads": 0,
+      "query_scale": 1.0,
+      "alignment_weight": 0.0
+    },
+    "aligned": {
+      "retrieval_heads": 1,
+      "query_scale": 1.0,
+      "alignment_weight": 0.35
+    },
+    "focused": {
+      "retrieval_heads": 1,
+      "query_scale": 1.5,
+      "alignment_weight": 0.35
+    }
+  },
+  "experiments": [
+    {
+      "recipe": "short",
+      "batch": 16,
+      "train_length": 64,
+      "runs": [
+        {
+          "variant": "baseline",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.154178,
+          "median_train_tok_s": 18118,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 120.69,
+          "median_cached_step_ms": 4.683
+        },
+        {
+          "variant": "aligned",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002447,
+          "median_train_tok_s": 17331,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              3,
+              0,
+              1
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 4
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 115.214,
+          "median_cached_step_ms": 4.106
+        },
+        {
+          "variant": "focused",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002447,
+          "median_train_tok_s": 16704,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              3,
+              4
+            ],
+            "changed": [
+              4,
+              3,
+              4
+            ],
+            "both": [
+              4,
+              2,
+              4
+            ],
+            "holdout": [
+              4,
+              3,
+              2
+            ]
+          },
+          "exact_total": {
+            "inline": 11,
+            "changed": 11,
+            "both": 10,
+            "holdout": 9
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 126.777,
+          "median_cached_step_ms": 4.596
+        },
+        {
+          "variant": "baseline",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 1.066729,
+          "median_train_tok_s": 17958,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 125.641,
+          "median_cached_step_ms": 4.23
+        },
+        {
+          "variant": "aligned",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002409,
+          "median_train_tok_s": 15535,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              4,
+              4,
+              3
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 11
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 117.455,
+          "median_cached_step_ms": 4.285
+        },
+        {
+          "variant": "focused",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.005481,
+          "median_train_tok_s": 16535,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              3,
+              4
+            ],
+            "changed": [
+              4,
+              3,
+              4
+            ],
+            "both": [
+              4,
+              2,
+              4
+            ],
+            "holdout": [
+              4,
+              2,
+              2
+            ]
+          },
+          "exact_total": {
+            "inline": 11,
+            "changed": 11,
+            "both": 10,
+            "holdout": 8
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 118.663,
+          "median_cached_step_ms": 4.68
+        }
+      ]
+    },
+    {
+      "recipe": "stage2-passkey",
+      "batch": 8,
+      "train_length": 128,
+      "runs": [
+        {
+          "variant": "baseline",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.006175,
+          "median_train_tok_s": 21661,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 98.45,
+          "median_cached_step_ms": 3.119
+        },
+        {
+          "variant": "aligned",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.00382,
+          "median_train_tok_s": 20487,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              1,
+              0,
+              1
+            ],
+            "changed": [
+              1,
+              2,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              1,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 2,
+            "changed": 3,
+            "both": 0,
+            "holdout": 1
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 98.714,
+          "median_cached_step_ms": 3.131
+        },
+        {
+          "variant": "baseline",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.004724,
+          "median_train_tok_s": 20287,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 109.82,
+          "median_cached_step_ms": 3.543
+        },
+        {
+          "variant": "aligned",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002703,
+          "median_train_tok_s": 19756,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 108.732,
+          "median_cached_step_ms": 3.643
+        }
+      ]
+    },
+    {
+      "recipe": "varied-passkey",
+      "batch": 8,
+      "train_length": 128,
+      "runs": [
+        {
+          "variant": "aligned",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002689,
+          "median_train_tok_s": 20308,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              4,
+              4,
+              4
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 12
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 100.946,
+          "median_cached_step_ms": 3.182
+        },
+        {
+          "variant": "baseline",
+          "seed": 11,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 1.81123,
+          "median_train_tok_s": 21445,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 101.098,
+          "median_cached_step_ms": 3.264
+        },
+        {
+          "variant": "aligned",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002821,
+          "median_train_tok_s": 20775,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              4,
+              4,
+              4
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 12
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 98.521,
+          "median_cached_step_ms": 3.146
+        },
+        {
+          "variant": "baseline",
+          "seed": 29,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 1.817163,
+          "median_train_tok_s": 18259,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              0,
+              0,
+              0
+            ],
+            "changed": [
+              0,
+              0,
+              0
+            ],
+            "both": [
+              0,
+              0,
+              0
+            ],
+            "holdout": [
+              0,
+              0,
+              0
+            ]
+          },
+          "exact_total": {
+            "inline": 0,
+            "changed": 0,
+            "both": 0,
+            "holdout": 0
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 110.362,
+          "median_cached_step_ms": 4.238
+        }
+      ]
+    },
+    {
+      "recipe": "varied-passkey",
+      "batch": 8,
+      "train_length": 128,
+      "runs": [
+        {
+          "variant": "aligned",
+          "seed": 73,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002164,
+          "median_train_tok_s": 18027,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              4,
+              4,
+              4
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 12
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 99.398,
+          "median_cached_step_ms": 3.131,
+          "two_receipts_v1": {
+            "single": 12,
+            "amber": 0,
+            "ivory": 0,
+            "both": 0,
+            "seen_test_values": 0
+          }
+        },
+        {
+          "variant": "aligned",
+          "seed": 101,
+          "parameters": 69078,
+          "train_tokens": 512000,
+          "last_loss": 0.002466,
+          "median_train_tok_s": 19811,
+          "optimizer_state_bytes": 552728,
+          "exact_by_depth": {
+            "inline": [
+              4,
+              4,
+              4
+            ],
+            "changed": [
+              4,
+              4,
+              4
+            ],
+            "both": [
+              4,
+              4,
+              4
+            ],
+            "holdout": [
+              4,
+              4,
+              4
+            ]
+          },
+          "exact_total": {
+            "inline": 12,
+            "changed": 12,
+            "both": 12,
+            "holdout": 12
+          },
+          "seen_test_values": 0,
+          "cache_bytes": 396864,
+          "median_prefill_ms": 101.947,
+          "median_cached_step_ms": 3.277,
+          "two_receipts_v1": {
+            "single": 9,
+            "amber": 1,
+            "ivory": 0,
+            "both": 0,
+            "seen_test_values": 0
+          }
+        }
+      ]
+    }
+  ]
+}
