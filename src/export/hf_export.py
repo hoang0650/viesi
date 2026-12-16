@@ -16,8 +16,12 @@ import yaml
 from transformers import GenerationMixin, PretrainedConfig, PreTrainedModel
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
-from model.viesi_model import ViesiConfig, ViesiModel
-from security.pqc_artifact import PqcArtifactSigner
+if __package__ == "viesi.export":
+    from ..model.viesi_model import ViesiConfig, ViesiModel
+    from ..security.pqc_artifact import PqcArtifactSigner
+else:
+    from model.viesi_model import ViesiConfig, ViesiModel
+    from security.pqc_artifact import PqcArtifactSigner
 
 
 class ViesiHFConfig(PretrainedConfig):
@@ -89,6 +93,7 @@ class ViesiHFConfig(PretrainedConfig):
     @classmethod
     def from_viesi_config(cls, cfg: ViesiConfig) -> "ViesiHFConfig":
         return cls(
+            native_config=cfg.to_dict(),
             vocab_size=cfg.vocab_size,
             hidden_dim=cfg.hidden_dim,
             num_layers=cfg.num_layers,
@@ -118,6 +123,8 @@ class ViesiHFConfig(PretrainedConfig):
         )
 
     def to_viesi_config(self) -> ViesiConfig:
+        if getattr(self, "native_config", None) is not None:
+            return ViesiConfig.from_dict(self.native_config)
         raw = {
             "model": {
                 "vocab_size": self.vocab_size,

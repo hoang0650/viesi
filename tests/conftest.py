@@ -12,11 +12,8 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 def _ensure_viesi() -> None:
-    try:
-        import viesi.model  # noqa: F401
-        return
-    except ModuleNotFoundError:
-        pass
+    # A different wheel in the active venv must not shadow this checkout.
+    sys.path.insert(0, str(_SRC.parent))
     spec = importlib.util.spec_from_file_location(
         "viesi",
         _SRC / "__init__.py",

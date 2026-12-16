@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+import math
+from copy import copy
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -23,6 +25,12 @@ class ViesiCache:
     hybrid: List[Optional[torch.Tensor]]
     mod_scores: List[Optional[torch.Tensor]]
     anchor_scores: Optional[torch.Tensor] = None
+
+
+_LONG_CONTEXT_KEYS = (
+    "long_context_rope", "rope_theta", "global_rope_theta", "yarn_factor",
+    "yarn_beta_fast", "yarn_beta_slow", "yarn_original_context", "global_kv_dtype",
+)
 
 
 @dataclass
@@ -63,6 +71,36 @@ class ViesiConfig:
     quantize_activations: bool = True
     prefill_chunk_size: int = 8192
     static_kv_cache: bool = False
+    global_mla_layer_idx: Optional[int] = None
+    global_mla_layer_indices: tuple[int, ...] = ()
+    rms_norm_eps: Optional[float] = None
+    attention_qk_norm: bool = False
+    num_mtp_heads: int = 0
+    enable_safety_guard: bool = False
+    safety_guard_layer_idx: Optional[int] = None
+    # The layerwise checkpoint and unscaled Stage 2 used no Qwen RoPE.
+    long_context_rope: bool = False
+    rope_theta: float = 1_000_000.0
+    global_rope_theta: float = 25_000_000.0
+    yarn_factor: float = 32.0
+    yarn_beta_fast: float = 32.0
+    yarn_beta_slow: float = 1.0
+    yarn_original_context: int = 32768
+    global_kv_dtype: str = "native"
+
+    def validate_long_context(self):
+        if self.global_kv_dtype not in ("native", "fp8"):
+            raise ValueError("global_kv_dtype must be 'native' or 'fp8'")
+        if not isinstance(self.long_context_rope, bool):
+            raise ValueError("long_context_rope must be a boolean")
+        if not (all(math.isfinite(x) for x in (self.rope_theta, self.global_rope_theta,
+                self.yarn_factor, self.yarn_beta_fast, self.yarn_beta_slow))
+                and min(self.rope_theta, self.global_rope_theta) > 1
+                and self.yarn_factor >= 1 and self.yarn_beta_fast > self.yarn_beta_slow > 0
+                and isinstance(self.yarn_original_context, int) and self.yarn_original_context > 0):
+            raise ValueError("Invalid RoPE base, YaRN factor, beta range or original context")
+        if self.long_context_rope and self.hidden_dim % (2 * self.num_heads):
+            raise ValueError("Qwen rotary head width must be even")
 
     def __post_init__(self) -> None:
         if self.hidden_size is not None:
@@ -92,6 +130,18 @@ class ViesiConfig:
             self.recurrent_depth.max_loops = int(self.max_loops)
             if int(self.max_loops) <= 0:
                 self.use_recurrent_depth = False
+        self.validate_long_context()
+        self.global_mla_layer_indices = tuple(self.global_mla_layer_indices)
+        if len(set(self.global_mla_layer_indices)) != len(self.global_mla_layer_indices):
+            raise ValueError('Duplicate Global MLA indices')
+        if self.global_mla_layer_idx is not None and self.global_mla_layer_indices:
+            raise ValueError('Use singular or plural Global MLA setting, not both')
+        for i in self.global_mla_indices:
+            if not (0 <= i < self.num_layers and self.attention_interval > 0
+                    and (i + 1) % self.attention_interval == 0):
+                raise ValueError("global_mla_layer_idx must be a zero-based MLA layer index")
+        if self.num_mtp_heads or self.enable_safety_guard:
+            raise ValueError("This runtime requires a checkpoint without auxiliary draft or guard heads")
         self.mod_moe.hidden_dim = self.hidden_dim
         self.mod_moe.use_bitlinear = self.use_bitlinear
         self.mod_moe.weight_bits = self.weight_bits
@@ -160,7 +210,30 @@ class ViesiConfig:
             quantize_activations=quantize_activations,
             prefill_chunk_size=int(m.get("prefill_chunk_size", m.get("chunk_size", 8192))),
             static_kv_cache=bool(m.get("static_kv_cache", str(m.get("ssm_impl", "diagonal")) == "mamba2")),
+            global_mla_layer_idx=m.get("global_mla_layer_idx"),
+            global_mla_layer_indices=tuple(m.get("global_mla_layer_indices", ())),
+            **{key: m[key] for key in _LONG_CONTEXT_KEYS if key in m},
+            rms_norm_eps=m.get("rms_norm_eps"),
+            attention_qk_norm=bool(m.get("attention_qk_norm", False)),
+            intermediate_size=m.get("intermediate_size"),
+            num_mtp_heads=int(m.get("num_mtp_heads", 0)),
+            enable_safety_guard=bool(m.get("enable_safety_guard", False)),
+            safety_guard_layer_idx=m.get("safety_guard_layer_idx"),
         )
+
+    @property
+    def global_mla_indices(self):
+        return ((self.global_mla_layer_idx,) if self.global_mla_layer_idx is not None
+                else self.global_mla_layer_indices)
+
+    def to_dict(self):
+        """Native schema shared by training, DCP sidecars and inference."""
+        model = asdict(self)
+        moe = model.pop("mod_moe")
+        recurrent = model.pop("recurrent_depth")
+        recurrent["enabled"] = self.use_recurrent_depth
+        recurrent["verifier_loss_weight"] = self.verifier_loss_weight
+        return {"model": model, "mod_moe": moe, "recurrent_depth": recurrent}
 
     @classmethod
     def from_yaml(cls, yaml_path: Union[str, Path]) -> "ViesiConfig":
@@ -232,11 +305,47 @@ class ViesiModel(nn.Module):
                 for i in range(config.num_layers)
             ]
         )
+        if config.attention_qk_norm:
+            for layer in self.layers:
+                block = layer['hybrid']
+                if block.use_attention:
+                    block.core.enable_qk_norm(config.rms_norm_eps or 1e-6)
+        for i in config.global_mla_indices:
+            self.layers[i]["hybrid"].core.use_global_mla = True
+        self.configure_long_context()
         self.recurrent_depth = (
             RecurrentHiddenSpaceDepthLoop(config.recurrent_depth) if config.use_recurrent_depth else None
         )
         self.final_norm = nn.RMSNorm(d)
         self.lm_head = None if config.tie_embeddings else nn.Linear(d, config.vocab_size, bias=False)
+        if config.rms_norm_eps is not None:
+            for module in self.modules():
+                if isinstance(module, nn.RMSNorm):
+                    module.eps = float(config.rms_norm_eps)
+
+    def configure_long_context(self, **options):
+        """Update runtime options before prefill. Start a fresh cache after changing them."""
+        from .long_rope import LongRoPE
+
+        cfg = copy(self.config)
+        for name, value in options.items():
+            if name not in _LONG_CONTEXT_KEYS:
+                raise ValueError(f"Unknown long-context option: {name}")
+            setattr(cfg, name, value)
+        cfg.validate_long_context()
+        local = LongRoPE(cfg.rope_theta)
+        global_rope = LongRoPE(cfg.global_rope_theta, cfg.yarn_factor, cfg.yarn_beta_fast,
+                               cfg.yarn_beta_slow, cfg.yarn_original_context)
+        for layer in self.layers:
+            block = layer["hybrid"]
+            if block.use_attention:
+                mla = block.core
+                rope = global_rope if mla.use_global_mla else local
+                mla.rotary = rope if cfg.long_context_rope else None
+                if mla.use_global_mla:
+                    mla.global_kv_dtype = cfg.global_kv_dtype
+        if options:
+            self.config = cfg
 
     def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
         """Fill ``dt_bias`` and fused ``q_kv`` when an older checkpoint omits them."""
@@ -271,6 +380,11 @@ class ViesiModel(nn.Module):
 
         return active_ssm_backend()
 
+    def _readout(self, h):
+        if self.lm_head is not None:
+            return self.lm_head(h)
+        return F.linear(h, self.token_embedding.weight)
+
     def prefill(
         self,
         input_ids: torch.Tensor,
@@ -281,9 +395,8 @@ class ViesiModel(nn.Module):
     ) -> ViesiOutput:
         """Run the prompt in chunks so activations stay O(chunk), carrying SSM and window state.
 
-        Sequences no longer than the chunk size run as one forward. Only the last chunk
-        materializes ``num_logits_to_keep`` logits (generate uses 1). Nothing else in
-        this loop is stored per token.
+        Only chunks overlapping the requested suffix materialize logits. Greedy
+        generation requests one row, even when the last chunk is short.
         """
         size = self.config.prefill_chunk_size if chunk_size is None else chunk_size
         length = input_ids.shape[1]
@@ -299,19 +412,25 @@ class ViesiModel(nn.Module):
             )
         out: Optional[ViesiOutput] = None
         fresh = cache is None
+        suffix_start = 0 if num_logits_to_keep is None else length - max(0, num_logits_to_keep)
+        logits = []
         for start in range(0, length, size):
             end = min(start + size, length)
-            last = end == length
+            keep = max(0, end - max(start, suffix_start))
             out = self.forward(
                 input_ids[:, start:end],
                 carry_state=carry_state if start == 0 else None,
                 cache=cache,
                 use_cache=True,
-                num_logits_to_keep=num_logits_to_keep if last else 0,
+                num_logits_to_keep=keep,
                 _prefill_start=start if fresh else None,
             )
             cache = out.cache
+            if keep:
+                logits.append(out.logits)
         assert out is not None
+        if len(logits) > 1:
+            out.logits = torch.cat(logits, dim=1)
         return out
 
     def decode_one_token(self, input_ids: torch.Tensor, cache: ViesiCache) -> ViesiOutput:
@@ -404,10 +523,7 @@ class ViesiModel(nn.Module):
             if labels is None and num_logits_to_keep is not None and num_logits_to_keep > 0:
                 h_logits = h_logits[:, -num_logits_to_keep :]
             h_norm = self.final_norm(h_logits)
-            if self.lm_head is not None:
-                logits = self.lm_head(h_norm)
-            else:
-                logits = F.linear(h_norm, self.token_embedding.weight)
+            logits = self._readout(h_norm)
 
         loss: Optional[torch.Tensor] = None
         if labels is not None:
@@ -533,43 +649,7 @@ class ViesiClient:
     def save_checkpoint(self, checkpoint_dir: Union[str, Path]) -> Path:
         out_dir = Path(checkpoint_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        cfg = self.model.config
-        payload = {
-            "model": {
-                "vocab_size": cfg.vocab_size,
-                "hidden_dim": cfg.hidden_dim,
-                "num_layers": cfg.num_layers,
-                "attention_interval": cfg.attention_interval,
-                "sliding_window": cfg.sliding_window,
-                "latent_dim": cfg.latent_dim,
-                "num_heads": cfg.num_heads,
-                "tie_embeddings": cfg.tie_embeddings,
-                "use_bitlinear": cfg.use_bitlinear,
-                "weight_bits": cfg.weight_bits,
-                "act_bits": cfg.act_bits,
-                "bitlinear_eps": cfg.bitlinear_eps,
-                "dropout": cfg.dropout,
-            },
-            "mod_moe": {
-                "num_experts": cfg.mod_moe.num_experts,
-                "top_k": cfg.mod_moe.top_k,
-                "expert_ffn_mult": cfg.mod_moe.expert_ffn_mult,
-                "mod_keep_ratio": cfg.mod_moe.mod_keep_ratio,
-                "router_aux_loss_weight": cfg.mod_moe.router_aux_loss_weight,
-                "mod_aux_loss_weight": cfg.mod_moe.mod_aux_loss_weight,
-            },
-            "recurrent_depth": {
-                "enabled": cfg.use_recurrent_depth,
-                "verifier_loss_weight": cfg.verifier_loss_weight,
-                "max_loops": cfg.recurrent_depth.max_loops,
-                "early_exit_delta_threshold": cfg.recurrent_depth.early_exit_delta_threshold,
-                "early_exit_consistency_threshold": cfg.recurrent_depth.early_exit_consistency_threshold,
-                "anchor_trigger_rate_target": cfg.recurrent_depth.anchor_trigger_rate_target,
-                "shared_weights": cfg.recurrent_depth.shared_weights,
-                "use_verifier": cfg.recurrent_depth.use_verifier,
-                "compile_step": cfg.recurrent_depth.compile_step,
-            },
-        }
+        payload = self.model.config.to_dict()
         (out_dir / "viesi_config.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
         torch.save(self.model.state_dict(), out_dir / "viesi_weights.pt")
         return out_dir

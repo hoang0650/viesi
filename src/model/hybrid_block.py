@@ -217,6 +217,27 @@ class MultiHeadLatentAttention(nn.Module):
         self.o_proj = _make_proj(hidden_size, hidden_size, cfg)
         self.dropout = nn.Dropout(dropout)
         self.static_kv_cache = False
+        self.use_global_mla = False
+        self.global_kv_dtype = "native"
+        self.rotary = None
+        self.q_norm = None
+        self.k_norm = None
+
+    def rotate(self, t, offset):
+        """Apply the configured RoPE at an absolute token offset."""
+        return t if self.rotary is None else self.rotary(t, offset)
+
+    def enable_qk_norm(self, eps):
+        self.q_norm = nn.RMSNorm(self.head_dim, eps=eps)
+        self.k_norm = nn.RMSNorm(self.head_dim, eps=eps)
+
+    def _query(self, linear, batch, length):
+        q = self._shape(linear, batch, length)
+        return q if self.q_norm is None else self.q_norm(q).to(q.dtype)
+
+    def _keys(self, latent, batch, length):
+        k = self._shape(self.k_up(latent), batch, length)
+        return k if self.k_norm is None else self.k_norm(k).to(k.dtype)
 
     def _q_and_latent(self, hidden: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         fused = self.q_kv(hidden)
@@ -295,13 +316,27 @@ class MultiHeadLatentAttention(nn.Module):
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout, is_causal=False)
 
     def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None):
+        if self.rotary is not None and self.zeta_rope:
+            raise ValueError("Qwen RoPE and experimental zeta RoPE are mutually exclusive")
+        if self.use_global_mla:
+            from .global_mla import global_attention
+
+            if self.zeta_rope:
+                raise ValueError("Global MLA does not support experimental zeta RoPE")
+            batch, length, _ = x.shape
+            h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
+            q_lin, latent = self._q_and_latent(h)
+            q = self._query(q_lin, batch, length)
+            result, cache = global_attention(self, q, latent, kv_cache, use_cache)
+            out = x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
+            return (out, cache) if use_cache else out
         if isinstance(kv_cache, AttnRing) or (use_cache and kv_cache is None and self.static_kv_cache):
             return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None,
                                       use_cache, prefill_start)
         batch, qlen, dim = x.shape
         h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
         q_lin, c_new = self._q_and_latent(h)
-        q = self._shape(q_lin, batch, qlen)
+        q = self._query(q_lin, batch, qlen)
         if kv_cache is not None and kv_cache.numel() > 0:
             c_all = torch.cat((kv_cache, c_new), dim=1)
         else:
@@ -309,12 +344,16 @@ class MultiHeadLatentAttention(nn.Module):
         hist = c_all.shape[1] - qlen
         k0 = 0 if self.sliding_window >= 10**8 else max(0, hist - self.sliding_window + 1)
         c_slice = c_all[:, k0:]
-        k = self._shape(self.k_up(c_slice), batch, c_slice.shape[1])
+        k = self._keys(c_slice, batch, c_slice.shape[1])
         v = self._shape(self.v_up(c_slice), batch, c_slice.shape[1])
         if self.zeta_rope:
             q_pos = torch.arange(qlen, device=q.device) + hist
             k_pos = torch.arange(k.shape[-2], device=q.device) + k0
             q, k = self._maybe_rope(q, k, q_pos, k_pos, hist + qlen)
+        elif self.rotary is not None:
+            # The non-static cache stores unrotated latents. Rebase both
+            # positions by the same amount when its window has been evicted.
+            q, k = self.rotate(q, hist), self.rotate(k, k0)
         attn = self._attend(q, k, v, q_pos0=hist, k_pos0=k0)
         merged = attn.transpose(1, 2).contiguous().view(batch, qlen, dim)
         out = x + self.o_proj(self.dropout(merged))
@@ -323,6 +362,10 @@ class MultiHeadLatentAttention(nn.Module):
                 stored = c_all[:, -self.sliding_window :].detach()
             else:
                 stored = c_all.detach()
+            # A detached slice can still pin the full prompt projection or
+            # concatenated chunk. Decode already allocates only window + 1 rows.
+            if not hist or (qlen > 1 and stored.shape[1] < c_all.shape[1]):
+                stored = stored.clone(memory_format=torch.contiguous_format)
             return out, stored
         return out
 
@@ -330,6 +373,8 @@ class MultiHeadLatentAttention(nn.Module):
                    v: torch.Tensor, ring: AttnRing) -> torch.Tensor:
         if self.zeta_rope:
             q, k = self._maybe_rope(q, k, ring.cache_pos, ring.cache_pos)
+        elif self.rotary is not None:
+            q, k = self.rotate(q, ring.cache_pos), self.rotate(k, ring.cache_pos)
         ring.append(k, v)
         attn = ring.attend_one(q)
         merged = attn.transpose(1, 2).contiguous().view_as(x)
@@ -340,8 +385,8 @@ class MultiHeadLatentAttention(nn.Module):
         batch, qlen, dim = x.shape
         h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
         q_lin, latent = self._q_and_latent(h)
-        q = self._shape(q_lin, batch, qlen)
-        k = self._shape(self.k_up(latent), batch, qlen)
+        q = self._query(q_lin, batch, qlen)
+        k = self._keys(latent, batch, qlen)
         v = self._shape(self.v_up(latent), batch, qlen)
         if ring is not None and qlen == 1:
             out = self._ring_step(x, q, k, v, ring)
@@ -358,6 +403,9 @@ class MultiHeadLatentAttention(nn.Module):
         if self.zeta_rope:
             positions = torch.arange(qlen, device=q.device) + (ring.cache_pos if start is None else start)
             q, k = self._maybe_rope(q, k, positions, positions, None if start is None else start + qlen)
+        elif self.rotary is not None:
+            offset = ring.cache_pos if start is None else start
+            q, k = self.rotate(q, offset), self.rotate(k, offset)
         key_valid = None
         if hist_len:
             k_hist, v_hist = ring.history(hist_len)
@@ -420,6 +468,11 @@ class HybridBlock(nn.Module):
 
     def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False,
                 *, prefill_start: Optional[int] = None):
+        parallel = getattr(self, "sequence_parallel", None)
+        if parallel is not None:
+            if cache is not None or use_cache or prefill_start is not None:
+                raise ValueError("Sequence parallel training does not accept a cache")
+            return parallel(self.core, x)
         want = use_cache or cache is not None
         if self.use_attention:
             return self.core(x, kv_cache=cache, use_cache=want, prefill_start=prefill_start)

@@ -5,6 +5,7 @@ historical snippet keeps working, and re-exports the same public names.
 """
 
 try:
+    from .model.mamba2_block import ensure_long_horizon_ssm_heads_
     from .model import (
         BitLinear,
         FastSSMBlock,
@@ -24,6 +25,7 @@ try:
         ViesiOutput,
     )
 except ImportError:
+    from model.mamba2_block import ensure_long_horizon_ssm_heads_
     from model import (
         BitLinear,
         FastSSMBlock,
@@ -43,9 +45,10 @@ except ImportError:
         ViesiOutput,
     )
 
-__version__ = "0.3.8"
+__version__ = "0.3.9"
 
 __all__ = [
+    "ensure_long_horizon_ssm_heads_",
     "__version__",
     "BitLinear",
     "FastSSMBlock",
