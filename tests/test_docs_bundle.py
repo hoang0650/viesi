@@ -17,7 +17,19 @@ def read(name):
 def test_assets_and_readme_entrypoints_are_present():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     for link in re.findall(r"!\[[^\]]+\]\(([^)]+)\)", text):
-        assert "://" not in link and (ROOT / link).is_file(), link
+        if "://" in link:
+            # PyPI cannot resolve repo-relative README image URLs. Allow only
+            # the version-pinned architecture asset from this same repository.
+            published = re.fullmatch(
+                r"https://raw\.githubusercontent\.com/hoang0650/viesi/"
+                r"[0-9a-f]{40}/(assets/viesi_8b_architecture_v039\.png)",
+                link,
+            )
+            assert published, link
+            local = ROOT / published.group(1)
+            assert local.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), local
+        else:
+            assert (ROOT / link).is_file(), link
     pdf = ROOT / "assets/VIESI_8B_Research_Technical_Report_EN.pdf"
     assert pdf.name in text
     assert pdf.read_bytes().startswith(b"%PDF-")
