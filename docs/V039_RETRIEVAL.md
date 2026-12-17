@@ -188,6 +188,39 @@ python -m benchmarks.bench_mla_binding --output outputs/binding.json
 python -m benchmarks.bench_mla_binding --confirm --output outputs/confirmation.json
 ```
 
+## Four competing records from 4K to 32K
+
+The [length sweep](benchmarks/evidence/mla_scaling_cpu.json) keeps the
+single-record training arm, two-match reader and seeds 73 and 101 fixed.
+Each [harbour register](../benchmarks/mla_four_records.py) holds four
+different names and codes. Only the requested name changes between its four
+questions. A register passes if **all four answers** are exact. Across
+4,096, 8,192, 16,384 and 32,768 bytes, each register keeps the same facts
+and record order. Three records stay at matched fractional depths and the
+last stays 180 to 380 bytes from the question. These are 12 registers
+reused across lengths and seeds. Half contain two codes with a common
+three-digit prefix. None of the measured values appeared in training.
+
+* Both seeds answered all 12 single-record questions at each length.
+  Seed 73 also passed all 12 four-record groups at every length.
+  Seed 101 passed **only 1/12 groups at each length**. Its individual
+  scores were 20, 18, 15 and 17 out of 48, in increasing length order.
+  Even the nearest record scored only 3, 4, 3 and 3 out of 12.
+* With 8,192-token prefill chunks, the last two predictions agreed in
+  argmax with a 997-token chunk schedule followed by cached decode on
+  one midpoint prompt per seed and length. The largest absolute logit
+  difference was below 0.000047. This checks one path through each cache.
+* Persistent mixer cache grew from 429,912 bytes at 4K to 3,411,800 at
+  32K. At 32K, median prefill took 1,027 and 912 ms, and each cached step
+  took 34.2 and 41.3 ms, respectively. These are one-thread FP32 runs
+  sharing a CPU. Timings exclude training, and cache storage excludes
+  temporary allocations. Neither the memory nor the timings extrapolate
+  to the 8B model.
+
+```bash
+python -m benchmarks.bench_mla_scaling --output outputs/scaling.json
+```
+
 ## What the H100 reports establish
 
 The [aggregate and six original SHA-256 hashes](benchmarks/evidence/v039_h100_pilots.json) separate the pilots from the [layerwise step 19,530 GGUF](VIESI_8B_MODEL_CARD.md). No GPU measurement was taken after these code changes.
