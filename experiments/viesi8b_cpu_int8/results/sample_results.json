@@ -1,0 +1,8 @@
+{
+  "target_projection_count": 173,
+  "estimated_tensor_bytes": 9278199296,
+  "sample_projection": "layers.0.hybrid.core.in_proj.weight",
+  "rows_sampled": 32,
+  "relative_l2_output_error": 0.010002320632338524,
+  "cosine_output": 0.9999509453773499
+}

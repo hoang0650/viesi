@@ -1,0 +1,7 @@
+{"prompt": "1 2 3 4", "step": 0, "max_abs_logit_delta": 0.004885375499725342, "matches_argmax": true}
+{"prompt": "1 2 3 4", "step": 1, "max_abs_logit_delta": 0.005772426724433899, "matches_argmax": true}
+{"prompt": "1 2 3 4", "step": 2, "max_abs_logit_delta": 0.005552828311920166, "matches_argmax": true}
+{"prompt": "5 6 7", "step": 0, "max_abs_logit_delta": 0.006526589393615723, "matches_argmax": true}
+{"prompt": "5 6 7", "step": 1, "max_abs_logit_delta": 0.004359051585197449, "matches_argmax": true}
+{"prompt": "5 6 7", "step": 2, "max_abs_logit_delta": 0.006343245506286621, "matches_argmax": true}
+{"quantized_projections": 17}
