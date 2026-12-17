@@ -19,6 +19,7 @@ class NGramMemory:
     order: int = 4
     window: int = 36
     min_matches: int = 1
+    continuation_gain: float = 0.
 
     def __post_init__(self):
         if not math.isfinite(self.gain) or self.gain <= 0:
@@ -27,6 +28,8 @@ class NGramMemory:
             raise ValueError("Expected positive integer n-gram order and window")
         if type(self.min_matches) is not int or not 1 <= self.min_matches <= self.window:
             raise ValueError("min_matches must be between one and the n-gram window")
+        if not math.isfinite(self.continuation_gain) or self.continuation_gain < 0:
+            raise ValueError("Expected a finite nonnegative continuation gain")
 
     def links(self, ids):
         """At each gram end, return the start of its sole prior continuation or -1.
@@ -98,4 +101,17 @@ class NGramContext:
         events.scatter_add_(2, (starts - k_start).clamp(0, k_len), one)
         events.scatter_add_(2, (ends - k_start).clamp(0, k_len), -one)
         active = events[:, :, :-1].cumsum(2, dtype=events.dtype) >= self.options.min_matches
-        return active[:, None] * self.options.gain
+        bias = active * self.options.gain
+        if self.options.continuation_gain:
+            # A query at q predicts q+1. Within supported continuations only,
+            # favor k when the two tokens immediately before it match q-1:q+1.
+            # Use absolute history so a page or chunk boundary never resets the pair.
+            q, k = max(q_start, 1), max(k_start, 2)
+            qe, ke = q_start + q_len, k_start + k_len
+            if q < qe and k < ke:
+                ids = self.tokens
+                match = ids[:, q-1:qe-1, None] == ids[:, None, k-2:ke-2]
+                match &= ids[:, q:qe, None] == ids[:, None, k-1:ke-1]
+                match &= active[:, q-q_start:, k-k_start:]
+                bias[:, q-q_start:, k-k_start:].add_(match * self.options.continuation_gain)
+        return bias[:, None]

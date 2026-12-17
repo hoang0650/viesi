@@ -39,3 +39,26 @@ def test_4k_suffix_matches_odd_chunks_and_cached_step():
         assert parity["max_abs_error"] < 1e-4
     finally:
         torch.set_num_threads(threads)
+
+
+def test_confirmation_compares_identical_weights_and_checks_earlier_probes(monkeypatch):
+    model = scaling.base.build("aligned", 2).eval()
+    from benchmarks.mla_four_confirmation import four_record_case
+
+    modes = []
+    def observe(net, seen, length, make_case):
+        assert net is model and length == 4096 and make_case is four_record_case
+        modes.append(net._ngram_memory.continuation_gain)
+        return len(modes)
+
+    def check(net, seen, *args):
+        assert net is model and net._ngram_memory.continuation_gain == 6.
+        return True
+
+    monkeypatch.setattr(scaling, "evaluate", observe)
+    monkeypatch.setattr(scaling.base, "evaluate", check)
+    monkeypatch.setattr(scaling.base, "challenge", check)
+    monkeypatch.setattr(scaling.binding, "binding_scores", check)
+    result = scaling.confirm_continuation(model, set())
+    assert modes == [0., 6.]
+    assert result == dict(before=1, after=2, single=True, receipts=True, two_record_confirmation=True)

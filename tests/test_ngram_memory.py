@@ -60,6 +60,28 @@ def test_distinct_grams_filter_incidental_repeats_without_stacking_gain():
             NGramMemory(window=10, min_matches=threshold)
 
 
+def test_continuation_bias_is_confined_to_supported_keys_across_tiles():
+    rows = [list(b"alpha abcd! ... alpha ab"), list(b"bravo xyzy! ... bravo xy")]
+    ids = torch.tensor(rows)
+    opts = NGramMemory(gain=5., order=4, window=12, min_matches=2, continuation_gain=6.)
+    expected = torch.zeros((2, ids.size(1), ids.size(1)))
+    for b, row in enumerate(rows):
+        _, supported = _reference(row, 4, 12, 2)
+        for q in range(len(row)):
+            for k in range(len(row)):
+                follows = q >= 1 and k >= 2 and row[q-1:q+1] == row[k-2:k]
+                expected[b, q, k] = supported[q, k] * (5 + 6 * follows)
+    assert expected[0, -1, 8] == 11 and expected[0, -1, 9] == 5
+    ctx = opts.prepare(ids, None, ids.size(1))
+    for a, b in [(0, 1), (0, 13), (13, 24), (23, 24)]:
+        for c, d in [(0, 1), (1, 8), (8, 24)]:
+            actual = ctx.bias(a, b-a, c, d-c)[:, 0]
+            torch.testing.assert_close(actual, expected[:, a:b, c:d])
+    for gain in (-1, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="continuation"):
+            NGramMemory(continuation_gain=gain)
+
+
 @pytest.mark.parametrize("order,window", [(1, 1), (2, 5), (4, 36), (21, 3)])
 def test_decode_reuses_link_tail_and_matches_full_history(monkeypatch, order, window):
     ids = torch.tensor([list(b"abcdefgxyabcdzabcdefgxyabcd"), list(b"aaaabbbbcccaaaabbbbccdddaaa")])
@@ -99,9 +121,10 @@ def test_dense_causal_scores_change_only_content_heads(monkeypatch):
     assert not torch.allclose(out[:, 0], plain[:, 0])
 
 
+@pytest.mark.parametrize("continuation", [0., 6.])
 @pytest.mark.parametrize("terminal", [False, True])
 @torch.inference_mode()
-def test_paged_chunking_suffix_decode_and_future_independence(monkeypatch, terminal):
+def test_paged_chunking_suffix_decode_and_future_independence(monkeypatch, terminal, continuation):
     monkeypatch.setattr(global_mla.GlobalLatentCache, "page_size", 7)
     monkeypatch.setattr(global_mla, "_QUERY_TILE", 9)
     monkeypatch.setattr(global_mla, "_KEY_TILE", 11)
@@ -111,7 +134,7 @@ def test_paged_chunking_suffix_decode_and_future_independence(monkeypatch, termi
     cfg.long_context_rope = True
     cfg.sliding_window = 8
     net = ViesiModel(cfg).eval()
-    net.configure_ngram_memory(gain=4., order=4, window=17)
+    net.configure_ngram_memory(gain=4., order=4, window=17, continuation_gain=continuation)
     ids = torch.tensor([list(b"one abcde 9876. two fghij 4321. read abcde. then abcde or fghij.")])
     full = net(ids).logits
     alt = ids.clone()
@@ -138,6 +161,8 @@ def test_runtime_opt_in_keeps_state_keys_and_prevents_cache_mixing():
     config = model.config.to_dict()
     with pytest.raises(ValueError, match="retrieval heads"):
         default.configure_ngram_memory(gain=2.)
+    with pytest.raises(ValueError, match="enabled"):
+        model.configure_ngram_memory(continuation_gain=1.)
     for options in (dict(gain=-1), dict(gain=float("inf")), dict(gain=1, order=0), dict(gain=1, window=1.5)):
         with pytest.raises(ValueError):
             model.configure_ngram_memory(**options)
@@ -151,6 +176,9 @@ def test_runtime_opt_in_keeps_state_keys_and_prevents_cache_mixing():
             model.decode_one_token(ids[:, :1], legacy)
         active = model.prefill(ids).cache
         assert legacy.hybrid[-1].length == 16
+        model.configure_ngram_memory(gain=5., continuation_gain=1.)
+        with pytest.raises(ValueError, match="fresh cache"):
+            model.decode_one_token(ids[:, :1], active)
         model.configure_ngram_memory(gain=3.)
         with pytest.raises(ValueError, match="fresh cache"):
             model.decode_one_token(ids[:, :1], active)

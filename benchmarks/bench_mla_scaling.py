@@ -14,6 +14,7 @@ from benchmarks import bench_mla_retrieval as base
 from benchmarks.mla_four_records import LENGTHS, TRIALS, four_record_case
 
 PRIOR = dict(binding.PRIOR, min_matches=2)
+CONTINUATION = dict(PRIOR, continuation_gain=6.)
 
 
 @torch.inference_mode()
@@ -31,7 +32,7 @@ def cache_parity(net, length):
                 same_argmax=torch.equal(reference.argmax(-1), alternate.argmax(-1)))
 
 
-def evaluate(net, seen, length):
+def evaluate(net, seen, length, make_case=four_record_case):
     timings = dict(prefill=[], decode=[])
     single = {str(d): 0 for d in base.RECALL_DEPTHS}
     by_position = [0] * 4
@@ -50,7 +51,7 @@ def evaluate(net, seen, length):
         ids, value, _ = base.holdout_passkey(tok, n, depth, seed)
         single[str(depth)] += query(ids, value)
     for trial in range(TRIALS):
-        prompts, targets = four_record_case(length, trial)
+        prompts, targets = make_case(length, trial)
         if len(prompts) != 4 or len(set(targets)) != 4:
             raise ValueError("Expected four distinct records")
         # Position here means order of appearance, independent of query order.
@@ -69,10 +70,26 @@ def evaluate(net, seen, length):
                 median_cached_step_ms=round(1000 * median(timings["decode"]), 3) if timings["decode"] else None)
 
 
+def confirm_continuation(net, seen):
+    """Compare the same weights on unseen questions before rechecking earlier controls."""
+    from benchmarks.mla_binding_confirmation import binding_case
+    from benchmarks.mla_four_confirmation import four_record_case as confirmation
+
+    net.configure_ngram_memory(**PRIOR)
+    before = evaluate(net, seen, 4096, confirmation)
+    net.configure_ngram_memory(**CONTINUATION)
+    after = evaluate(net, seen, 4096, confirmation)
+    return dict(before=before, after=after, single=base.evaluate(net, seen),
+                receipts=base.challenge(net, seen),
+                two_record_confirmation=binding.binding_scores(net, seen, binding_case))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, nargs="+", default=[73, 101])
     parser.add_argument("--lengths", type=int, choices=LENGTHS, nargs="+", default=LENGTHS)
+    parser.add_argument("--continuation", action="store_true",
+                        help="Test the fixed continuation bias and run paired 4K confirmation")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     os.environ["VIESI_SSM_BACKEND"] = "pytorch"
@@ -84,10 +101,17 @@ def main(argv=None):
                    train_tokens=716800, prior=PRIOR, single_trials=len(base.RECALL_DEPTHS) * base.RECALL_TRIALS,
                    four_record_trials=TRIALS,
                    queries_per_four_record_trial=4, max_new_tokens=12, runs=[])
+    if args.continuation:
+        results.update(schema="viesi-tiny-continuation-v1", prior=CONTINUATION,
+                       comparison_prior=PRIOR, confirmation=[])
     for seed in args.seeds:
         initial, seen, warmup = base.train("aligned", seed, 500, "varied-passkey")
         net, seen, _ = binding.continue_training(initial, seen, False, 200)
-        net.configure_ngram_memory(**PRIOR)
+        if args.continuation:
+            check = dict(seed=seed, **confirm_continuation(net, seen))
+            results["confirmation"].append(check)
+            print(json.dumps(check), flush=True)
+        net.configure_ngram_memory(**results["prior"])
         for length in args.lengths:
             row = dict(seed=seed, parameters=warmup["parameters"], chunk_size=net.config.prefill_chunk_size,
                        cache_parity=cache_parity(net, length),

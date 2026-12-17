@@ -221,6 +221,78 @@ three-digit prefix. None of the measured values appeared in training.
 python -m benchmarks.bench_mla_scaling --output outputs/scaling.json
 ```
 
+### Keeping the source position in order
+
+The [first-error diagnostic](../benchmarks/mla_error_trace.py) replays
+the model's generated prefix up to the first wrong digit. It checks that
+the replay predicts the same next token as the cached model, then locates
+the maximum score of the content head. At 4K, seed 101 missed 28 of 48
+harbour questions. In **21 of those 28 misses**, the peak was inside the
+right code at the wrong digit. Four peaks were in competing records and
+three were on the correct digit. A peak alone cannot establish causation.
+Doubling the gain on the whole region to 10 still gave just 1/12 groups.
+
+The opt-in CPU reader now supports
+`model.eval().configure_ngram_memory(gain=5, order=4, window=36, min_matches=2, continuation_gain=6)`.
+For a query at position q, a supported key k gets another 6 score units
+when the two tokens at q−1 and q match those at k−2 and k−1. This favors
+the next position in a repeated sequence. The calculation uses the same
+causal token history across page boundaries, without access to target
+values. The extra gain defaults to zero. It adds tile comparisons and no
+persistent state. Changing it requires a fresh cache. Training, DCP state
+and the scoring rules are unchanged.
+
+The [continuation measurements](benchmarks/evidence/mla_continuation_cpu.json)
+use the same tiny model and training budget. The harbour set became
+development data when we examined its failures. With the extra gain,
+seed 73 still passed all 12 groups at each length. Seed 101 passed
+**10, 9, 8 and 9 groups** at 4K, 8K, 16K and 32K, respectively. Its
+individual scores were 46, 44, 43 and 44 out of 48. Both seeds retained
+12/12 single-record recall at every length. All eight midpoint cache
+checks agreed in argmax, with maximum absolute logit error below 0.000048.
+
+For an independent 4K check, the [theatre registers](../benchmarks/mla_four_confirmation.py)
+were frozen before scoring. They contain 48 new names and values with
+different filler, templates and positions. Each trained model saw the
+same questions with and without the continuation gain. Seed 73 stayed
+at 11/12 groups and 47/48 individual answers. Seed 101 moved from 5/12
+to **11/12 groups** and from 38/48 to **47/48 individual answers**.
+With the gain enabled, both seeds passed all 12 inline, changed-value,
+two-receipt and two-record confirmation cases. None of these synthetic
+checks can authorize extending a production checkpoint.
+
+A third initialization (seed 2026) ran at 4K only, after fixing the
+configuration. It reused the same prompts as the other two seeds.
+On the theatre registers it went from 8/12 to **10/12 groups** and
+42/48 to 46/48 individual answers. With continuation enabled it passed
+all 12 harbour groups, all 12 two-record confirmation groups and all
+inline, changed-value and alternate-wording single-record checks. No
+tested answer occurred in any of the three synthetic training streams.
+
+The [interleaved timing and trace](benchmarks/evidence/mla_error_trace_cpu.json)
+for seed 101 show one remaining shifted peak and one incorrect prediction
+despite a correct peak on the harbour set. After warm-up, the runner
+alternated modes on the same 12 prompts and reversed their order on a
+second pass. Across 24 prefills and 168 cached steps per mode, median
+prefill rose from 86.93 to 92.66 ms (+6.6%) and cached steps rose from
+6.18 to 7.03 ms (+13.8%). Both stored 429,912 bytes of persistent mixer
+cache. The fixed-order confirmation timings vary more with shared CPU
+load. This is an observed cost on one host. Peak memory was not measured.
+
+Token-level repetition is a strong assumption. An exact two-token suffix
+can occur more than once or reinforce an earlier mistake. A name may
+also occupy fewer than four tokens with a subword tokenizer. Before
+expanding the experiment, test overlapping names, ambiguous continuations
+and a held-out tokenizer under the same paired controls. Require at least
+10/12 strict groups per seed at each tested length and track latency
+separately. This research target leaves the original 8B gate unchanged.
+
+```bash
+python -m benchmarks.bench_mla_scaling --continuation --output outputs/continuation.json
+python -m benchmarks.bench_mla_scaling --continuation --seeds 2026 --lengths 4096 --output outputs/new_seed.json
+python -m benchmarks.mla_error_trace --seed 101 --output outputs/error_trace.json
+```
+
 ## What the H100 reports establish
 
 The [aggregate and six original SHA-256 hashes](benchmarks/evidence/v039_h100_pilots.json) separate the pilots from the [layerwise step 19,530 GGUF](VIESI_8B_MODEL_CARD.md). No GPU measurement was taken after these code changes.

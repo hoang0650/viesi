@@ -335,7 +335,8 @@ class ViesiModel(nn.Module):
                 if isinstance(module, nn.RMSNorm):
                     module.eps = float(config.rms_norm_eps)
 
-    def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1):
+    def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1,
+                               continuation_gain=0.):
         """Opt into a CPU inference prior on the final Global MLA layer.
 
         This is a runtime override, never a checkpoint or training setting.
@@ -347,7 +348,9 @@ class ViesiModel(nn.Module):
             raise ValueError("N-gram memory needs Global MLA retrieval heads")
         if gain and self.config.use_mod:
             raise ValueError("Chunk-wide MoD routing does not guarantee causal n-gram reads")
-        self._ngram_memory = NGramMemory(gain, order, window, min_matches) if gain else None
+        if continuation_gain and not gain:
+            raise ValueError("Continuation bias requires an enabled n-gram reader")
+        self._ngram_memory = NGramMemory(gain, order, window, min_matches, continuation_gain) if gain else None
 
     def configure_long_context(self, **options):
         """Update runtime options before prefill. Start a fresh cache after changing them."""
