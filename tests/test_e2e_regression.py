@@ -249,10 +249,15 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
 
     monkeypatch.setattr(e2e, "e2e_loss", record)
 
-    def run(output, stop, *extra, coefficient=alpha):
+    def run(output, stop, *extra, coefficient=alpha, paired=align):
         seen.clear()
         options = (["--global-retrieval-heads", "1", "--global-retrieval-scale", "1.5",
                     "--retrieval-weight", ".35", "--varied-passkeys"] if align else [])
+        if align:
+            # The two related examples straddle the step-one DCP boundary.
+            options += ["--seed", "12"]
+        if paired:
+            options.append("--paired-passkeys")
         e2e.main(["--checkpoint", str(cfg), "--dcp", str(source), "--output", str(output),
                   "--data", str(data), "--micro-batch-size", "2", "--grad-accum", "2",
                   "--steps", "4", "--stop-after", str(stop), "--logit-chunk", "16",
@@ -265,15 +270,21 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
     assert any(w.max() == 8 and w.min() == 0 for _, _, w, _ in all_batches)
     if align:
         assert any((pairs >= 0).any() for _, _, _, pairs in all_batches)
+        left, right = all_batches[1], all_batches[2]
+        assert torch.equal(left[0][1, :-10], right[0][0, :-10])
+        assert not torch.equal(left[0][1, -8:-1], right[0][0, -8:-1])
     first = run(split, 1)
     if align:
         with pytest.raises(ValueError, match="resume.*config"):
             run(split, 2, "--resume", "--global-retrieval-scale", "2")
         with pytest.raises(ValueError, match="Resume arguments"):
             run(split, 2, "--resume", "--retrieval-weight", ".1")
+        with pytest.raises(ValueError, match="Resume arguments"):
+            run(split, 2, "--resume", paired=False)
     else:
         signature = json.loads(json.loads((split / "resume.json").read_text())["signature"])
         assert not any("retrieval" in key for key in signature)
+        assert "paired_passkeys" not in signature
     with pytest.raises(ValueError, match="Resume arguments"):
         # Changing the objective must fail even when the parameter groups match.
         run(split, 2, "--resume", coefficient=.75 if alpha else .5)

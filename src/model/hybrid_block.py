@@ -332,7 +332,7 @@ class MultiHeadLatentAttention(nn.Module):
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout, is_causal=False)
 
     def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None,
-                retrieval=None):
+                retrieval=None, ngram=None):
         if self.rotary is not None and self.zeta_rope:
             raise ValueError("Qwen RoPE and experimental zeta RoPE are mutually exclusive")
         if self.use_global_mla:
@@ -344,7 +344,8 @@ class MultiHeadLatentAttention(nn.Module):
             h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
             q_lin, latent = self._q_and_latent(h)
             q = self._query(q_lin, batch, length)
-            result, auxiliary = global_attention(self, q, latent, kv_cache, use_cache, retrieval=retrieval)
+            result, auxiliary = global_attention(self, q, latent, kv_cache, use_cache,
+                                                  retrieval=retrieval, ngram=ngram)
             out = x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
             return (out, auxiliary) if use_cache or retrieval is not None else out
         if retrieval is not None:
@@ -486,8 +487,12 @@ class HybridBlock(nn.Module):
             self.core = LinearSSMBlock(config)
 
     def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False,
-                *, prefill_start: Optional[int] = None, retrieval=None):
+                *, prefill_start: Optional[int] = None, retrieval=None, ngram=None):
         parallel = getattr(self, "sequence_parallel", None)
+        if ngram is not None:
+            if parallel is not None or retrieval is not None or not self.use_attention or not self.core.use_global_mla:
+                raise ValueError("N-gram memory requires unsharded Global MLA inference")
+            return self.core(x, kv_cache=cache, use_cache=use_cache, ngram=ngram)
         if retrieval is not None:
             if parallel is not None or not self.use_attention or cache is not None or use_cache:
                 raise ValueError("Expected uncached, unsharded Global MLA for retrieval supervision")

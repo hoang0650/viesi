@@ -84,12 +84,109 @@ python -m benchmarks.bench_mla_retrieval --recipe varied-passkey --variants alig
 python -m benchmarks.bench_mla_retrieval --recipe varied-passkey --variants aligned --seeds 73 101 --challenge --output outputs/receipts.json
 ```
 
-For the next CPU comparison, add paired training examples where only the
-requested key changes. Require at least 10/12 correct pairs on new wording
-without losing single-record accuracy. A separately authorized 8B experiment
-should compare the unchanged Stage 2 control, alignment alone, varied
-passkeys alone and both together at the matched budget below. Keep the
-original 10/12 checkpoint gate, then check every independent 4K–32K cell.
+## Two competing records at 4K
+
+The [matched CPU experiment](benchmarks/evidence/mla_binding_cpu.json)
+separates an inference change from additional training. Both seeds (73, 101)
+start with the 500-step varied, aligned recipe above. The two arms copy the
+same weights within a seed, reset AdamW at 0.0005 and train another 200
+updates of 8 × 128 byte tokens, for 716,800 input tokens total per arm.
+One arm continues single-record training. The other uses four single-record
+examples and two pairs per batch. Within each pair, both records stay fixed
+and only the requested name and answer change. These simplified CPU runs
+exclude document and MQAR training.
+
+In Stage 2 the separate opt-in `--paired-passkeys` instead uses two of the
+five passkey slots per 20 examples. A group seed recreates the same synthetic
+background, record order and positions even when different ranks process the
+two questions. Each slot consumes one input block. The remaining three
+passkeys, five MQAR examples and ten documents keep their existing settings.
+The CLI replay test saves between the two questions and checks the restored
+model, optimizer, labels, weights and source positions against continuous training.
+
+### The inference change
+
+On a CPU model trained with retrieval heads, call
+`model.eval().configure_ngram_memory(gain=5, order=4, window=36, min_matches=1)`
+before a fresh prefill under `torch.inference_mode()`. The experimental
+reader compares token IDs exactly. When a four-token sequence has occurred
+exactly once before, it links to the continuation of that earlier occurrence.
+For the next 36 query positions, the last Global MLA layer can add 5 to the
+attention scores of its content heads over the corresponding 36-token
+continuation. Each key receives the gain at most once, and the causal mask
+still excludes future positions. At higher `min_matches`, several distinct
+sequences must support the same key. The reader receives no labels, name
+list or digit parser. It never writes answer tokens. A third occurrence
+cannot change an earlier link.
+
+This runtime option defaults to off, does not persist in weights or DCP and
+requires a fresh cache after changes. Disable with
+`model.configure_ngram_memory()`. Chunk-wide MoD routing is excluded. For a
+dense, terminal Global MLA layer, only requested suffix queries need scores,
+while all earlier latents still enter the cache. Other layouts compute all
+queries. The CPU path uses bounded attention tiles. Full prefill builds a
+sorted index of the prefix. Single-token decode reuses the last 35 links
+and searches only for the new sequence, with work linear in prefix length.
+
+### What the controls show
+
+The [first two-record suite](../benchmarks/mla_binding_cases.py) fixes
+12 contexts at depths 10%, 50% and 90%. Each case has a single-record
+control, questions for A and B, and the same two questions after swapping
+the codes. A strict success requires **all four** two-record answers to be
+exact. Half the pairs share a two-digit prefix. Both assignments, positions,
+names and the entire prompt digest are regression tested.
+
+* With single-record training, switching the reader on at one match changed
+  strict success from 0/12 to **10/12 and 9/12**. Both seeds answered 44/48
+  individual two-record questions correctly. Original assignments alone
+  scored 10/12 and 11/12. The earlier two-receipt challenge reached 12/12
+  and 6/12 pairs. Both seeds kept 12/12 on the inline, changed-code and
+  alternative-wording single-record tests.
+* Paired training by itself gave 0/12 strict at both seeds and reduced inline
+  accuracy to 9/12 each. With the reader it gave 10/12 and 5/12 strict.
+  This evidence favors testing the reader without paired fine-tuning first.
+* Persistent mixer cache grew from 396,864 to 429,912 bytes at 4K. The extra
+  33,048 bytes are 4,096 int64 token IDs plus 35 int64 links. This excludes
+  temporary index and attention workspace. On the single-record training
+  arm, median cached steps increased from 7.04 to 8.09 ms and 5.89 to 6.85 ms.
+  Prefill timings also reflect suffix pruning and a different attention
+  kernel. Shared CPU load varied, so the runs cannot isolate a speedup.
+  No GPU or peak process memory conclusion follows.
+
+### Independent check after changing the match threshold
+
+In the first suite a single incidental four-byte sequence ending in a newline
+could give a competing record the same bonus as several matches on the
+queried name. We kept the same gain, order and window and required two
+distinct matches. The first suite then became development data. The
+[new confirmation prompts](../benchmarks/mla_binding_confirmation.py) were
+frozen before running this comparison. They use 24 different names of five
+to eight bytes, six new template pairs, different filler and 24 new codes.
+Half the pairs share two or three initial digits.
+
+The [confirmation measurements](benchmarks/evidence/mla_binding_confirmation_cpu.json)
+use the single-record training arm at seeds 73 and 101. For each seed the same
+weights were evaluated three ways. With the reader off, neither seed passed
+any strict case. Requiring one match gave 11/12 and 10/12. Requiring two gave
+**12/12 and 10/12**, with 48/48 and 45/48 individual questions correct.
+On the first suite, two matches gave 12/12 and 11/12. Inline, changed-code
+and alternate-wording single-record recall stayed at 12/12 for each seed.
+The earlier two-receipt challenge still gave 12/12 and 6/12. No tested
+answer value was present in the corresponding synthetic training stream.
+
+These two seeds reuse the same prompts. The small diagnostic rewards exact
+lexical repetition within a short distance of the value and query. It does
+not establish semantic retrieval, performance with a subword tokenizer,
+or 8B accuracy. The original gate and its evaluation inputs are unchanged.
+
+Reproduce the two comparisons from an installed checkout. Both commands
+train the small model from scratch on CPU and write aggregate metrics.
+
+```bash
+python -m benchmarks.bench_mla_binding --output outputs/binding.json
+python -m benchmarks.bench_mla_binding --confirm --output outputs/confirmation.json
+```
 
 ## What the H100 reports establish
 

@@ -25,9 +25,13 @@ class GlobalLatentCache:
         self.length = length
         self.dtype = dtype
         self.scales = scales
+        self.ngram_history = None
 
     def fork(self):
-        return GlobalLatentCache(self.pages, self.length, dtype=self.dtype, scales=self.scales)
+        clone = GlobalLatentCache(self.pages, self.length, dtype=self.dtype, scales=self.scales)
+        # Token history is replaced rather than mutated on append.
+        clone.ngram_history = self.ngram_history
+        return clone
 
     def append(self, latent):
         pages = list(self.pages)
@@ -86,7 +90,7 @@ def _flash_kernel(q):
     return None
 
 
-def _tile(q, k, v, causal, flash, dropout):
+def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0):
     if flash is not None:
         out, lse = flash(q, k, v, 0.0, causal)[:2]
         # Some CUDA builds pad statistics to the kernel's sequence alignment.
@@ -97,6 +101,8 @@ def _tile(q, k, v, causal, flash, dropout):
     # needs a causal mask, because all earlier blocks precede every query.
     with torch.autocast(device_type=q.device.type, enabled=False):
         scores = (q.float() @ k.float().transpose(-1, -2)) * (q.shape[-1] ** -0.5)
+        if bias is not None:
+            scores[:, :heads].add_(bias)
         if causal:
             mask = torch.ones(scores.shape[-2:], device=q.device, dtype=torch.bool).triu(1)
             scores = scores.masked_fill(mask, -torch.inf)
@@ -133,11 +139,12 @@ def retrieval_loss(q, k, pairs):
                                ignore_index=-1, reduction="sum") / q.size(1)
 
 
-def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None):
+def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngram=None):
     """Stream strictly past KV blocks and a square causal diagonal for each query block.
 
-    Exact attention still takes quadratic FLOPs. Workspace for inference stays
-    bounded independently of the prefix, apart from the compressed cache itself.
+    Full causal attention takes quadratic FLOPs. Score tiles stay bounded.
+    The optional n-gram reader separately stores token history and builds
+    linear-size prefix lookup buffers.
     """
     prefix = cache.length if cache is not None else 0
     dropout = layer.dropout_p if layer.training else 0.0
@@ -161,11 +168,20 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None):
             return output, retrieval_loss(q[:, :heads], k[:, :heads], retrieval)
         return output, None
 
-    flash = _flash_kernel(q) if not dropout else None
+    # Only the reference kernel accepts a per-row contextual prior.
+    flash = _flash_kernel(q) if not dropout and ngram is None else None
     q_tile, k_tile = (_FLASH_TILE, _FLASH_TILE) if flash else (_QUERY_TILE, _KEY_TILE)
+    if ngram is not None and ngram.keep == 1:
+        # One query has a small score vector even over a full projection tile.
+        k_tile = _FLASH_TILE
     outputs = []
     annotated_keys = []
-    for begin in range(0, q.shape[-2], q_tile):
+    start = 0 if ngram is None else q.shape[-2] - ngram.keep
+    if start:
+        # Only for a terminal, token-wise readout. Unrequested rows still
+        # contribute their full K/V to every later query and to the cache.
+        outputs.append(q.new_zeros(q.size(0), q.size(1), start, q.size(3)))
+    for begin in range(start, q.shape[-2], q_tile):
         end = min(begin + q_tile, q.shape[-2])
         qr = layer.rotate(q[:, :, begin:end], prefix + begin)
         # Initialize with the diagonal, which always has at least one valid
@@ -174,11 +190,13 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None):
         if retrieval is not None:
             # Diagonal tiles cover every key once, including the shorter tail.
             annotated_keys.append(k[:, :heads])
-        out, lse = _tile(qr, k, v, True, flash, dropout)
+        bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, prefix + begin, end - begin)
+        out, lse = _tile(qr, k, v, True, flash, dropout, bias, layer.global_retrieval_heads)
         offset = 0
         for part in _prefix_blocks(cache, latent, begin, k_tile):
             k, v = _project(layer, part, offset)
-            other, part_lse = _tile(qr, k, v, False, flash, dropout)
+            bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, offset, part.size(1))
+            other, part_lse = _tile(qr, k, v, False, flash, dropout, bias, layer.global_retrieval_heads)
             total = torch.logaddexp(lse, part_lse)
             out = torch.lerp(out, other, (part_lse - total).exp())
             lse = total
@@ -191,4 +209,6 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None):
         if cache is None:
             cache = GlobalLatentCache(dtype=layer.global_kv_dtype)
         cache.append(latent)
+        if ngram is not None:
+            cache.ngram_history = ngram.history()
     return result, cache

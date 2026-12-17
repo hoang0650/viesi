@@ -258,6 +258,9 @@ def main(argv=None):
                    help="Weight on causal source-position CE for synthetic answers")
     p.add_argument("--varied-passkeys", action="store_true", default=argparse.SUPPRESS,
                    help="Vary passkey wording and supervise only the answer and EOS")
+    p.add_argument("--paired-passkeys", action="store_true", default=argparse.SUPPRESS,
+                   help="Use two of five passkey slots per 20 examples for a shared two-record "
+                        "context with different queries and answer-only labels")
     p.add_argument("--long-context-rope", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--probe-every", type=int, default=100)
     p.add_argument("--expected-source-step", type=int, help="Optional source checkpoint pin")
@@ -284,7 +287,8 @@ def main(argv=None):
         pairs = packed_batches(args, tok, rank, world)
         weighted = mix_needles(tok, pairs, rank=rank, world=world, seed=args.seed,
                                needle_loss_weight=args.needle_loss_weight, align=weight > 0,
-                               varied_passkeys=getattr(args, "varied_passkeys", False))
+                               varied_passkeys=getattr(args, "varied_passkeys", False),
+                               paired_passkeys=getattr(args, "paired_passkeys", False))
         return micro_batches(weighted, args.micro_batch_size)
 
     train(args, args.stage, stream, partial(loss_factory, args),

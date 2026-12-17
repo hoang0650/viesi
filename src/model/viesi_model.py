@@ -279,6 +279,7 @@ class ViesiModel(nn.Module):
         super().__init__()
         self.config = config
         self.gradient_checkpointing = False
+        self._ngram_memory = None
         d = config.hidden_dim
         self.token_embedding = nn.Embedding(config.vocab_size, d)
         self.drop = nn.Dropout(config.dropout)
@@ -333,6 +334,20 @@ class ViesiModel(nn.Module):
             for module in self.modules():
                 if isinstance(module, nn.RMSNorm):
                     module.eps = float(config.rms_norm_eps)
+
+    def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1):
+        """Opt into a CPU inference prior on the final Global MLA layer.
+
+        This is a runtime override, never a checkpoint or training setting.
+        Use gain=0 to disable it and start a fresh cache after any change.
+        """
+        from .ngram_memory import NGramMemory
+
+        if gain and not self.config.global_retrieval_heads:
+            raise ValueError("N-gram memory needs Global MLA retrieval heads")
+        if gain and self.config.use_mod:
+            raise ValueError("Chunk-wide MoD routing does not guarantee causal n-gram reads")
+        self._ngram_memory = NGramMemory(gain, order, window, min_matches) if gain else None
 
     def configure_long_context(self, **options):
         """Update runtime options before prefill. Start a fresh cache after changing them."""
@@ -480,11 +495,35 @@ class ViesiModel(nn.Module):
             hybrid_slots = None
             score_slots = None
         ckpt = self.gradient_checkpointing and self.training and not use_cache
+        reader = max(self.config.global_mla_indices, default=-1)
+        memory = self._ngram_memory
+        previous = hybrid_slots[reader] if reader >= 0 and cache is not None else None
+        context = None
+        if memory is not None:
+            if (self.training or torch.is_grad_enabled() or input_ids.device.type != "cpu"
+                    or labels is not None or not self.config.global_retrieval_heads):
+                raise ValueError("N-gram memory requires CPU evaluation without gradients and with retrieval heads")
+            keep = input_ids.size(1)
+            if (reader == n_layers_now - 1 and num_logits_to_keep is not None
+                    and not self.config.use_mod and not self.config.use_moe
+                    and not self.config.use_recurrent_depth and not self.config.enable_safety_guard):
+                keep = min(keep, max(0, num_logits_to_keep))
+            context = memory.prepare(input_ids, previous, keep)
+        elif previous is not None and previous.ngram_history is not None:
+            raise ValueError("Start a fresh cache after disabling n-gram memory")
 
         for i, layer in enumerate(self.layers):
             past_h = None if hybrid_slots is None else hybrid_slots[i]
             past_s = None if score_slots is None else score_slots[i]
-            if ckpt:
+            if context is not None and i == reader:
+                result = layer["hybrid"](h, cache=past_h, use_cache=use_cache, ngram=context)
+                if use_cache:
+                    h, hybrid_slots[i] = result
+                    mm_out = layer["mod_moe"](h, score_cache=past_s, use_cache=True)
+                    score_slots[i] = mm_out.mod_scores
+                else:
+                    mm_out = layer["mod_moe"](result)
+            elif ckpt:
                 h = checkpoint(layer["hybrid"], h, use_reentrant=False)
                 mm_out = layer["mod_moe"](h)
             elif use_cache:
