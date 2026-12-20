@@ -1,0 +1,76 @@
+{
+  "schema": "viesi-tiny-error-trace-v1",
+  "checkpoint_gate_eligible": false,
+  "device": "cpu",
+  "threads": 1,
+  "torch": "2.15.0+cpu",
+  "dtype": "float32",
+  "seed": 101,
+  "parameters": 69078,
+  "train_tokens": 716800,
+  "context_bytes": 4096,
+  "results": {
+    "before": {
+      "prior": {
+        "order": 4,
+        "window": 36,
+        "gain": 5.0,
+        "min_matches": 2
+      },
+      "exact": 20,
+      "shifted": 21,
+      "competitor": 4,
+      "correct_peak": 3,
+      "outside": 0,
+      "other": 0,
+      "strict": 1
+    },
+    "double_region_gain": {
+      "prior": {
+        "order": 4,
+        "window": 36,
+        "gain": 10.0,
+        "min_matches": 2
+      },
+      "exact": 22,
+      "shifted": 23,
+      "competitor": 0,
+      "correct_peak": 3,
+      "outside": 0,
+      "other": 0,
+      "strict": 1
+    },
+    "after": {
+      "prior": {
+        "order": 4,
+        "window": 36,
+        "gain": 5.0,
+        "min_matches": 2,
+        "continuation_gain": 6.0
+      },
+      "exact": 46,
+      "shifted": 1,
+      "competitor": 0,
+      "correct_peak": 1,
+      "outside": 0,
+      "other": 0,
+      "strict": 10
+    }
+  },
+  "timings": {
+    "before": {
+      "prefills": 24,
+      "cached_steps": 168,
+      "median_prefill_ms": 86.933,
+      "median_cached_step_ms": 6.178,
+      "cache_bytes": 429912
+    },
+    "after": {
+      "prefills": 24,
+      "cached_steps": 168,
+      "median_prefill_ms": 92.663,
+      "median_cached_step_ms": 7.033,
+      "cache_bytes": 429912
+    }
+  }
+}

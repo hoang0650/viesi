@@ -1,0 +1,599 @@
+{
+  "schema": "viesi-tiny-continuation-v1",
+  "checkpoint_gate_eligible": false,
+  "device": "cpu",
+  "torch": "2.15.0+cpu",
+  "dtype": "float32",
+  "threads": 1,
+  "tokenizer": "UTF-8 bytes plus EOS",
+  "training": "varied-passkey 500 steps plus 200 single-record updates",
+  "train_tokens": 716800,
+  "prior": {
+    "order": 4,
+    "window": 36,
+    "gain": 5.0,
+    "min_matches": 2,
+    "continuation_gain": 6.0
+  },
+  "single_trials": 12,
+  "four_record_trials": 12,
+  "queries_per_four_record_trial": 4,
+  "max_new_tokens": 12,
+  "comparison_prior": {
+    "order": 4,
+    "window": 36,
+    "gain": 5.0,
+    "min_matches": 2
+  },
+  "runs": [
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 4.7206878662109375e-05,
+        "same_argmax": true
+      },
+      "context_tokens": 4096,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 429912,
+      "median_prefill_ms": 188.319,
+      "median_cached_step_ms": 11.729
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 8.58306884765625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 8192,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 855896,
+      "median_prefill_ms": 233.012,
+      "median_cached_step_ms": 13.644
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 6.198883056640625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 16384,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 1707864,
+      "median_prefill_ms": 497.73,
+      "median_cached_step_ms": 21.548
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 4.291534423828125e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 32768,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 3411800,
+      "median_prefill_ms": 1122.585,
+      "median_cached_step_ms": 48.89
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 3.814697265625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 4096,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 46,
+      "correct_by_record_order": [
+        12,
+        11,
+        12,
+        11
+      ],
+      "all_four_correct": 10,
+      "seen_test_values": 0,
+      "cache_bytes": 429912,
+      "median_prefill_ms": 168.979,
+      "median_cached_step_ms": 10.376
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 3.814697265625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 8192,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 44,
+      "correct_by_record_order": [
+        10,
+        11,
+        11,
+        12
+      ],
+      "all_four_correct": 9,
+      "seen_test_values": 0,
+      "cache_bytes": 855896,
+      "median_prefill_ms": 247.82,
+      "median_cached_step_ms": 12.623
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 5.245208740234375e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 16384,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 43,
+      "correct_by_record_order": [
+        10,
+        11,
+        12,
+        10
+      ],
+      "all_four_correct": 8,
+      "seen_test_values": 0,
+      "cache_bytes": 1707864,
+      "median_prefill_ms": 442.485,
+      "median_cached_step_ms": 21.832
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 1.0013580322265625e-05,
+        "same_argmax": true
+      },
+      "context_tokens": 32768,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 44,
+      "correct_by_record_order": [
+        10,
+        11,
+        12,
+        11
+      ],
+      "all_four_correct": 9,
+      "seen_test_values": 0,
+      "cache_bytes": 3411800,
+      "median_prefill_ms": 1072.285,
+      "median_cached_step_ms": 41.939
+    },
+    {
+      "seed": 2026,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 5.4836273193359375e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 4096,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 429912,
+      "median_prefill_ms": 95.497,
+      "median_cached_step_ms": 4.918
+    }
+  ],
+  "confirmation": [
+    {
+      "seed": 73,
+      "before": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 47,
+        "correct_by_record_order": [
+          12,
+          11,
+          12,
+          12
+        ],
+        "all_four_correct": 11,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 72.413,
+        "median_cached_step_ms": 4.585
+      },
+      "after": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 47,
+        "correct_by_record_order": [
+          12,
+          11,
+          12,
+          12
+        ],
+        "all_four_correct": 11,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 151.746,
+        "median_cached_step_ms": 10.082
+      },
+      "single": {
+        "exact_by_depth": {
+          "inline": [
+            4,
+            4,
+            4
+          ],
+          "changed": [
+            4,
+            4,
+            4
+          ],
+          "both": [
+            4,
+            4,
+            4
+          ],
+          "holdout": [
+            4,
+            4,
+            4
+          ]
+        },
+        "exact_total": {
+          "inline": 12,
+          "changed": 12,
+          "both": 12,
+          "holdout": 12
+        },
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 69.055,
+        "median_cached_step_ms": 4.692
+      },
+      "receipts": {
+        "single": 12,
+        "amber": 12,
+        "ivory": 12,
+        "both": 12,
+        "seen_test_values": 0
+      },
+      "two_record_confirmation": {
+        "single": 12,
+        "original_pairs": 12,
+        "swapped_pairs": 12,
+        "all_four": 12,
+        "individual": 48,
+        "query_changed": 12,
+        "seen_test_values": 0,
+        "all_four_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        }
+      }
+    },
+    {
+      "seed": 101,
+      "before": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 38,
+        "correct_by_record_order": [
+          12,
+          9,
+          9,
+          8
+        ],
+        "all_four_correct": 5,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 75.775,
+        "median_cached_step_ms": 4.8
+      },
+      "after": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 47,
+        "correct_by_record_order": [
+          12,
+          11,
+          12,
+          12
+        ],
+        "all_four_correct": 11,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 148.899,
+        "median_cached_step_ms": 8.657
+      },
+      "single": {
+        "exact_by_depth": {
+          "inline": [
+            4,
+            4,
+            4
+          ],
+          "changed": [
+            4,
+            4,
+            4
+          ],
+          "both": [
+            4,
+            4,
+            4
+          ],
+          "holdout": [
+            4,
+            4,
+            4
+          ]
+        },
+        "exact_total": {
+          "inline": 12,
+          "changed": 12,
+          "both": 12,
+          "holdout": 12
+        },
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 70.611,
+        "median_cached_step_ms": 4.803
+      },
+      "receipts": {
+        "single": 12,
+        "amber": 12,
+        "ivory": 12,
+        "both": 12,
+        "seen_test_values": 0
+      },
+      "two_record_confirmation": {
+        "single": 12,
+        "original_pairs": 12,
+        "swapped_pairs": 12,
+        "all_four": 12,
+        "individual": 48,
+        "query_changed": 12,
+        "seen_test_values": 0,
+        "all_four_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        }
+      }
+    },
+    {
+      "seed": 2026,
+      "before": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 42,
+        "correct_by_record_order": [
+          11,
+          9,
+          12,
+          10
+        ],
+        "all_four_correct": 8,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 134.501,
+        "median_cached_step_ms": 7.807
+      },
+      "after": {
+        "context_tokens": 4096,
+        "prompts": 60,
+        "single_correct": 12,
+        "single_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        },
+        "four_record_correct": 46,
+        "correct_by_record_order": [
+          12,
+          10,
+          12,
+          12
+        ],
+        "all_four_correct": 10,
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 67.013,
+        "median_cached_step_ms": 4.494
+      },
+      "single": {
+        "exact_by_depth": {
+          "inline": [
+            4,
+            4,
+            4
+          ],
+          "changed": [
+            4,
+            4,
+            4
+          ],
+          "both": [
+            4,
+            4,
+            4
+          ],
+          "holdout": [
+            4,
+            4,
+            4
+          ]
+        },
+        "exact_total": {
+          "inline": 12,
+          "changed": 12,
+          "both": 12,
+          "holdout": 12
+        },
+        "seen_test_values": 0,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 63.777,
+        "median_cached_step_ms": 4.369
+      },
+      "receipts": {
+        "single": 12,
+        "amber": 12,
+        "ivory": 12,
+        "both": 12,
+        "seen_test_values": 0
+      },
+      "two_record_confirmation": {
+        "single": 12,
+        "original_pairs": 12,
+        "swapped_pairs": 12,
+        "all_four": 12,
+        "individual": 48,
+        "query_changed": 12,
+        "seen_test_values": 0,
+        "all_four_by_depth": {
+          "10": 4,
+          "50": 4,
+          "90": 4
+        }
+      }
+    }
+  ]
+}

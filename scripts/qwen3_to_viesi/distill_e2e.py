@@ -53,6 +53,15 @@ def transfer_weights(student, source):
     set_model_state_dict(student, weights, options=OPTIONS)
 
 
+def retrieval_options(args):
+    # --checkpoint can be the original transplant. Preserve the actual DCP's
+    # content heads when continuing into the extension/SFT curriculum.
+    root = args.dcp.parent
+    source = read_config(root if (root / "viesi_config.json").is_file() else args.checkpoint)
+    return {name: getattr(args, name, getattr(source, name))
+            for name in ("global_retrieval_heads", "global_retrieval_scale")}
+
+
 def make_student(args, mesh, device):
     # Materialize after sharding. In particular, no rank places all 8B FP32
     # parameters and moments on a single accelerator to bootstrap a stage.
@@ -62,7 +71,7 @@ def make_student(args, mesh, device):
         "global_rope_theta", "yarn_factor", "yarn_beta_fast", "yarn_beta_slow"
     ) if getattr(args, name) is not None}
     core.configure_long_context(long_context_rope=getattr(args, "long_context_rope", True),
-                                global_kv_dtype="native", **rope)
+                                global_kv_dtype="native", **rope, **retrieval_options(args))
     # DCP tensor names and shapes cannot detect a different window, rotary
     # convention, normalization epsilon or choice of global attention layers.
     if args.resume and read_config(args.output) != core.config:
@@ -90,18 +99,32 @@ def micro_batches(pairs, size):
     pairs = iter(pairs)
     while len(batch := list(itertools.islice(pairs, size))) == size:
         cols = tuple(zip(*batch, strict=True))
-        if len(cols) not in (2, 3):
-            raise ValueError("Expected IDs and labels, optionally followed by loss weights")
-        yield tuple(torch.tensor(col, dtype=torch.float32 if i == 2 else torch.long)
-                    for i, col in enumerate(cols))
+        if len(cols) not in (2, 3, 4):
+            raise ValueError("Expected IDs and labels, optional weights and source pairs")
+        tensors = tuple(torch.tensor(col, dtype=torch.float32 if i == 2 else torch.long)
+                        for i, col in enumerate(cols[:3]))
+        if len(cols) == 4:
+            # A plain-document rank still participates with one ignored row.
+            width = max(1, max(map(len, cols[3])))
+            alignment = torch.full((size, width, 2), -1, dtype=torch.long)
+            for b, row in enumerate(cols[3]):
+                for j, (dst, src) in enumerate(row):
+                    if (not 0 <= src < dst < len(cols[0][b]) or cols[1][b][src] != -100
+                            or cols[1][b][dst] != cols[0][b][src]):
+                        raise ValueError("Invalid causal retrieval pair")
+                    alignment[b, j, 0], alignment[b, j, 1] = dst, src
+            tensors = (*tensors, alignment)
+        yield tensors
 
 
-def e2e_loss(student, teacher, ids, labels, *, alpha, temperature, chunk, token_weights=None):
+def e2e_loss(student, teacher, ids, labels, *, alpha, temperature, chunk, token_weights=None,
+             retrieval=None, retrieval_weight=0.):
     """Use alpha for KL. The older shared loss takes the CE coefficient."""
     if not 0 <= alpha <= 1 or not 1 <= temperature <= 2:
         raise ValueError("Expected alpha in [0,1] and temperature in [1,2]")
     return distillation_loss(student, teacher, ids, labels, "end2end", alpha=1 - alpha,
                              temperature=temperature, scale_kl=False, chunk=chunk,
+                             retrieval=retrieval, retrieval_weight=retrieval_weight,
                              token_weights=token_weights, sparse=token_weights is not None)
 
 
@@ -115,8 +138,10 @@ def loss_factory(args, student, teacher, tok, device):
         raise ValueError("Teacher/student token mappings and LM head sizes must agree")
 
     def loss(item):
-        ids, labels, weights = (x.to(device) for x in item)
+        ids, labels, weights, *pairs = (x.to(device) for x in item)
         return e2e_loss(student, teacher, ids, labels, alpha=args.alpha,
+                        retrieval=pairs[0] if pairs else None,
+                        retrieval_weight=getattr(args, "retrieval_weight", 0.),
                         temperature=args.temperature, chunk=args.logit_chunk, token_weights=weights)
     return loss
 
@@ -224,6 +249,18 @@ def main(argv=None):
     p.add_argument("--temperature", type=float, default=1.5)
     p.add_argument("--slow-head-fraction", type=float, default=0.)
     p.add_argument("--needle-loss-weight", type=float, default=8.)
+    # Suppressed defaults preserve the exact signature of earlier DCP runs.
+    p.add_argument("--global-retrieval-heads", type=int, default=argparse.SUPPRESS,
+                   help="Leading content-only heads in each Global MLA layer")
+    p.add_argument("--global-retrieval-scale", type=float, default=argparse.SUPPRESS,
+                   help="Positive query gain for content heads")
+    p.add_argument("--retrieval-weight", type=float, default=argparse.SUPPRESS,
+                   help="Weight on causal source-position CE for synthetic answers")
+    p.add_argument("--varied-passkeys", action="store_true", default=argparse.SUPPRESS,
+                   help="Vary passkey wording and supervise only the answer and EOS")
+    p.add_argument("--paired-passkeys", action="store_true", default=argparse.SUPPRESS,
+                   help="Use two of five passkey slots per 20 examples for a shared two-record "
+                        "context with different queries and answer-only labels")
     p.add_argument("--long-context-rope", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--probe-every", type=int, default=100)
     p.add_argument("--expected-source-step", type=int, help="Optional source checkpoint pin")
@@ -239,12 +276,19 @@ def main(argv=None):
     if (not math.isfinite(args.needle_loss_weight) or args.needle_loss_weight < 1
             or not math.isfinite(args.lr) or args.lr <= 0 or args.warmup < 0 or args.probe_every < 0):
         p.error("Invalid needle weight, learning rate, warmup or probe cadence")
+    weight = getattr(args, "retrieval_weight", 0.)
+    if not math.isfinite(weight) or weight < 0:
+        p.error("--retrieval-weight must be finite and nonnegative")
     validate_stage(args, expected_step=args.expected_source_step)
+    if weight and not retrieval_options(args)["global_retrieval_heads"]:
+        p.error("--retrieval-weight requires --global-retrieval-heads")
 
     def stream(tok, rank, world):
         pairs = packed_batches(args, tok, rank, world)
         weighted = mix_needles(tok, pairs, rank=rank, world=world, seed=args.seed,
-                               needle_loss_weight=args.needle_loss_weight)
+                               needle_loss_weight=args.needle_loss_weight, align=weight > 0,
+                               varied_passkeys=getattr(args, "varied_passkeys", False),
+                               paired_passkeys=getattr(args, "paired_passkeys", False))
         return micro_batches(weighted, args.micro_batch_size)
 
     train(args, args.stage, stream, partial(loss_factory, args),

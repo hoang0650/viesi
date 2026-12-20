@@ -25,9 +25,13 @@ class GlobalLatentCache:
         self.length = length
         self.dtype = dtype
         self.scales = scales
+        self.ngram_history = None
 
     def fork(self):
-        return GlobalLatentCache(self.pages, self.length, dtype=self.dtype, scales=self.scales)
+        clone = GlobalLatentCache(self.pages, self.length, dtype=self.dtype, scales=self.scales)
+        # Token history is replaced rather than mutated on append.
+        clone.ngram_history = self.ngram_history
+        return clone
 
     def append(self, latent):
         pages = list(self.pages)
@@ -86,7 +90,7 @@ def _flash_kernel(q):
     return None
 
 
-def _tile(q, k, v, causal, flash, dropout):
+def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0, copies=None, offset=0):
     if flash is not None:
         out, lse = flash(q, k, v, 0.0, causal)[:2]
         # Some CUDA builds pad statistics to the kernel's sequence alignment.
@@ -97,9 +101,20 @@ def _tile(q, k, v, causal, flash, dropout):
     # needs a causal mask, because all earlier blocks precede every query.
     with torch.autocast(device_type=q.device.type, enabled=False):
         scores = (q.float() @ k.float().transpose(-1, -2)) * (q.shape[-1] ** -0.5)
+        if bias is not None:
+            scores[:, :heads].add_(bias)
         if causal:
             mask = torch.ones(scores.shape[-2:], device=q.device, dtype=torch.bool).triu(1)
             scores = scores.masked_fill(mask, -torch.inf)
+        if copies is not None:
+            # Retain only supported scores, before normalization. The final
+            # denominator must include every key tile, including unsupported keys.
+            supported = bias[:, 0] > 0
+            if causal:
+                supported.masked_fill_(mask, False)
+            b, row, col = supported.nonzero(as_tuple=True)
+            if b.numel():
+                copies.append((b, row, col + offset, scores[b, :heads, row, col]))
         lse = scores.logsumexp(-1, keepdim=True)
         weights = (scores - lse).exp()
         if dropout:
@@ -114,14 +129,38 @@ def _prefix_blocks(cache, latent, begin, tile):
         yield from latent[:, :begin].split(tile, dim=1)
 
 
-def global_attention(layer, q, latent, cache, use_cache):
+def retrieval_loss(q, k, pairs):
+    """Sum source-position CE over annotated answers, averaging over content heads.
+
+    pairs[b, i] = (destination, source), with (-1, -1) padding. A destination
+    at t is predicted by query t-1. Only these rows need explicit FP32 scores.
+    The caller normalizes once across data ranks and Global MLA layers.
+    """
+    dst, src = pairs.unbind(-1)
+    pos = (dst - 1).clamp_min(0)
+    rows = q.gather(2, pos[:, None, :, None].expand(-1, q.size(1), -1, q.size(3)))
+    with torch.autocast(device_type=q.device.type, enabled=False):
+        scores = (rows.float() @ k.float().transpose(-1, -2)) * (q.size(-1) ** -0.5)
+        future = torch.arange(k.size(2), device=q.device) > pos[:, None, :, None]
+        scores = scores.masked_fill(future, -torch.inf)
+        targets = src[:, None, :].expand(-1, q.size(1), -1)
+        return F.cross_entropy(scores.flatten(0, 2), targets.reshape(-1),
+                               ignore_index=-1, reduction="sum") / q.size(1)
+
+
+def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngram=None):
     """Stream strictly past KV blocks and a square causal diagonal for each query block.
 
-    Exact attention still takes quadratic FLOPs. Workspace for inference stays
-    bounded independently of the prefix, apart from the compressed cache itself.
+    Full causal attention takes quadratic FLOPs. Score tiles stay bounded.
+    The optional n-gram reader separately stores token history and builds
+    linear-size prefix lookup buffers.
     """
     prefix = cache.length if cache is not None else 0
     dropout = layer.dropout_p if layer.training else 0.0
+    if retrieval is not None:
+        heads = layer.global_retrieval_heads
+        if not heads or cache is not None or use_cache:
+            raise ValueError("Retrieval supervision requires uncached Global MLA with retrieval heads")
     if cache is not None and cache.dtype != layer.global_kv_dtype:
         raise ValueError("Start a fresh cache after changing global_kv_dtype")
     if torch.is_grad_enabled() and q.is_cuda and cache is None and not use_cache:
@@ -131,31 +170,63 @@ def global_attention(layer, q, latent, cache, use_cache):
 
         k, v = _project(layer, latent, 0)
         with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION]):
-            return F.scaled_dot_product_attention(
+            output = F.scaled_dot_product_attention(
                 layer.rotate(q, 0), k, v, is_causal=True, dropout_p=dropout
-            ), None
+            )
+        if retrieval is not None:
+            return output, retrieval_loss(q[:, :heads], k[:, :heads], retrieval)
+        return output, None
 
-    flash = _flash_kernel(q) if not dropout else None
+    # Only the reference kernel accepts a per-row contextual prior.
+    flash = _flash_kernel(q) if not dropout and ngram is None else None
     q_tile, k_tile = (_FLASH_TILE, _FLASH_TILE) if flash else (_QUERY_TILE, _KEY_TILE)
+    if ngram is not None and ngram.keep == 1:
+        # One query has a small score vector even over a full projection tile.
+        k_tile = _FLASH_TILE
     outputs = []
-    for begin in range(0, q.shape[-2], q_tile):
-        end = min(begin + q_tile, q.shape[-2])
-        qr = layer.rotate(q[:, :, begin:end], prefix + begin)
+    annotated_keys = []
+    # The terminal reader can request just the trailing queries. The diagonal
+    # and rotary positions still use the unpruned latent sequence's offsets.
+    start = latent.size(1) - q.size(2)
+    for begin in range(start, latent.size(1), q_tile):
+        end = min(begin + q_tile, latent.size(1))
+        qr = layer.rotate(q[:, :, begin - start:end - start], prefix + begin)
         # Initialize with the diagonal, which always has at least one valid
         # key per row. Every prefix block can then use non-causal FlashAttention.
         k, v = _project(layer, latent[:, begin:end], prefix + begin)
-        out, lse = _tile(qr, k, v, True, flash, dropout)
+        if retrieval is not None:
+            # Diagonal tiles cover every key once, including the shorter tail.
+            annotated_keys.append(k[:, :heads])
+        bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, prefix + begin, end - begin)
+        # A nonterminal reader may need every attention row even when the LM
+        # head consumes just one. Do not retain copy scores for earlier tiles.
+        collect = ngram is not None and ngram.options.copy_gain and prefix + end > ngram.copy_from
+        copies = [] if collect else None
+        out, lse = _tile(qr, k, v, True, flash, dropout, bias, layer.global_retrieval_heads,
+                         copies, prefix + begin)
         offset = 0
         for part in _prefix_blocks(cache, latent, begin, k_tile):
             k, v = _project(layer, part, offset)
-            other, part_lse = _tile(qr, k, v, False, flash, dropout)
+            bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, offset, part.size(1))
+            other, part_lse = _tile(qr, k, v, False, flash, dropout, bias, layer.global_retrieval_heads,
+                                    copies, offset)
             total = torch.logaddexp(lse, part_lse)
             out = torch.lerp(out, other, (part_lse - total).exp())
             lse = total
             offset += part.shape[1]
+        if copies:
+            ngram.record_copy(copies, prefix + begin, lse)
         outputs.append(out.to(q.dtype))
+    if not outputs:
+        # A zero-length query still appends the entire chunk to the cache below.
+        outputs.append(q)
+    result = outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)
+    if retrieval is not None:
+        return result, retrieval_loss(q[:, :heads], torch.cat(annotated_keys, dim=2), retrieval)
     if use_cache:
         if cache is None:
             cache = GlobalLatentCache(dtype=layer.global_kv_dtype)
         cache.append(latent)
-    return (outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)), cache
+        if ngram is not None:
+            cache.ngram_history = ngram.history()
+    return result, cache

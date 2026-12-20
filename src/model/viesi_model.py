@@ -30,6 +30,7 @@ class ViesiCache:
 _LONG_CONTEXT_KEYS = (
     "long_context_rope", "rope_theta", "global_rope_theta", "yarn_factor",
     "yarn_beta_fast", "yarn_beta_slow", "yarn_original_context", "global_kv_dtype",
+    "global_retrieval_heads", "global_retrieval_scale",
 )
 
 
@@ -87,8 +88,18 @@ class ViesiConfig:
     yarn_beta_slow: float = 1.0
     yarn_original_context: int = 32768
     global_kv_dtype: str = "native"
+    global_retrieval_heads: int = 0
+    global_retrieval_scale: float = 1.0
 
     def validate_long_context(self):
+        if (type(self.global_retrieval_heads) is not int
+                or not 0 <= self.global_retrieval_heads <= self.num_heads
+                or (self.global_retrieval_heads and not self.global_mla_indices)):
+            raise ValueError("global_retrieval_heads must fit the configured Global MLA layers")
+        if (type(self.global_retrieval_scale) not in (int, float)
+                or not math.isfinite(self.global_retrieval_scale) or self.global_retrieval_scale <= 0
+                or (not self.global_retrieval_heads and self.global_retrieval_scale != 1)):
+            raise ValueError("global_retrieval_scale requires retrieval heads and a finite positive gain")
         if self.global_kv_dtype not in ("native", "fp8"):
             raise ValueError("global_kv_dtype must be 'native' or 'fp8'")
         if not isinstance(self.long_context_rope, bool):
@@ -268,6 +279,7 @@ class ViesiModel(nn.Module):
         super().__init__()
         self.config = config
         self.gradient_checkpointing = False
+        self._ngram_memory = None
         d = config.hidden_dim
         self.token_embedding = nn.Embedding(config.vocab_size, d)
         self.drop = nn.Dropout(config.dropout)
@@ -323,6 +335,25 @@ class ViesiModel(nn.Module):
                 if isinstance(module, nn.RMSNorm):
                     module.eps = float(config.rms_norm_eps)
 
+    def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1,
+                               continuation_gain=0., copy_gain=0.):
+        """Opt into a CPU inference prior on the final Global MLA layer.
+
+        This is a runtime override, never a checkpoint or training setting.
+        A positive copy_gain adds supported attention mass to source-token logits.
+        Use gain=0 to disable it and start a fresh cache after any change.
+        """
+        from .ngram_memory import NGramMemory
+
+        if gain and not self.config.global_retrieval_heads:
+            raise ValueError("N-gram memory needs Global MLA retrieval heads")
+        if gain and self.config.use_mod:
+            raise ValueError("Chunk-wide MoD routing does not guarantee causal n-gram reads")
+        if (continuation_gain or copy_gain) and not gain:
+            raise ValueError("Continuation and copy biases require an enabled n-gram reader")
+        self._ngram_memory = (NGramMemory(gain, order, window, min_matches, continuation_gain, copy_gain)
+                              if gain else None)
+
     def configure_long_context(self, **options):
         """Update runtime options before prefill. Start a fresh cache after changing them."""
         from .long_rope import LongRoPE
@@ -344,6 +375,8 @@ class ViesiModel(nn.Module):
                 mla.rotary = rope if cfg.long_context_rope else None
                 if mla.use_global_mla:
                     mla.global_kv_dtype = cfg.global_kv_dtype
+                    mla.global_retrieval_heads = cfg.global_retrieval_heads
+                    mla.global_retrieval_scale = cfg.global_retrieval_scale
         if options:
             self.config = cfg
 
@@ -467,11 +500,37 @@ class ViesiModel(nn.Module):
             hybrid_slots = None
             score_slots = None
         ckpt = self.gradient_checkpointing and self.training and not use_cache
+        reader = max(self.config.global_mla_indices, default=-1)
+        memory = self._ngram_memory
+        previous = hybrid_slots[reader] if reader >= 0 and cache is not None else None
+        context = None
+        if memory is not None:
+            if (self.training or torch.is_grad_enabled() or input_ids.device.type != "cpu"
+                    or labels is not None or not self.config.global_retrieval_heads):
+                raise ValueError("N-gram memory requires CPU evaluation without gradients and with retrieval heads")
+            keep = input_ids.size(1)
+            if (reader == n_layers_now - 1 and num_logits_to_keep is not None
+                    and not self.config.use_mod and not self.config.use_moe
+                    and not self.config.use_recurrent_depth and not self.config.enable_safety_guard):
+                keep = min(keep, max(0, num_logits_to_keep))
+            context = memory.prepare(input_ids, previous, keep)
+            if memory.copy_gain and num_logits_to_keep is not None:
+                context.copy_from = context.tokens.size(1) - max(0, num_logits_to_keep)
+        elif previous is not None and previous.ngram_history is not None:
+            raise ValueError("Start a fresh cache after disabling n-gram memory")
 
         for i, layer in enumerate(self.layers):
             past_h = None if hybrid_slots is None else hybrid_slots[i]
             past_s = None if score_slots is None else score_slots[i]
-            if ckpt:
+            if context is not None and i == reader:
+                result = layer["hybrid"](h, cache=past_h, use_cache=use_cache, ngram=context)
+                if use_cache:
+                    h, hybrid_slots[i] = result
+                    mm_out = layer["mod_moe"](h, score_cache=past_s, use_cache=True)
+                    score_slots[i] = mm_out.mod_scores
+                else:
+                    mm_out = layer["mod_moe"](result)
+            elif ckpt:
                 h = checkpoint(layer["hybrid"], h, use_reentrant=False)
                 mm_out = layer["mod_moe"](h)
             elif use_cache:
@@ -524,6 +583,8 @@ class ViesiModel(nn.Module):
                 h_logits = h_logits[:, -num_logits_to_keep :]
             h_norm = self.final_norm(h_logits)
             logits = self._readout(h_norm)
+            if context is not None and context.options.copy_gain:
+                context.add_copy_logits(logits)
 
         loss: Optional[torch.Tensor] = None
         if labels is not None:

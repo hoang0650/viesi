@@ -66,7 +66,10 @@ class StageModel(nn.Module):
         self.core = core
         self.checkpoint_layers = checkpoint_layers
 
-    def forward(self, ids, refs=None, probe_layer=None, *, probe=False, probe_cache=None):
+    def forward(self, ids, refs=None, probe_layer=None, *, probe=False, probe_cache=None,
+                retrieval=None):
+        if retrieval is not None and (probe or refs is not None or not self.core.config.global_retrieval_heads):
+            raise ValueError("Source alignment requires E2E training with Global MLA retrieval heads")
         if probe:
             # Keep the root FSDP forward and child FSDP hooks active for cached inference.
             return (self.core.prefill(ids, num_logits_to_keep=1) if probe_cache is None
@@ -75,12 +78,20 @@ class StageModel(nn.Module):
         aux = None
         match = h.new_zeros((), dtype=torch.float32)
         for i, layer in enumerate(self.core.layers):
-            def block(x, layer=layer):
+            supervise = retrieval is not None and i in self.core.config.global_mla_indices
+
+            def block(x, layer=layer, supervise=supervise):
+                if supervise:
+                    x, alignment = layer["hybrid"](x, retrieval=retrieval)
+                    return layer["mod_moe"](x).hidden_states, alignment
                 return layer["mod_moe"](layer["hybrid"](x)).hidden_states
             if self.checkpoint_layers and torch.is_grad_enabled():
                 h = checkpoint(block, h, use_reentrant=False)
             else:
                 h = block(h)
+            if supervise:
+                h, alignment = h
+                match = match + alignment / len(self.core.config.global_mla_indices)
             if refs is not None:
                 match = match + F.mse_loss(h.float(), refs[i].float())
             if i == probe_layer:
@@ -213,17 +224,38 @@ def _tiled_loss(readout, hidden, targets, *, teacher=None, teacher_hidden=None,
     return world * total / denominator.clamp_min(1)
 
 
-def distillation_loss(student, teacher, ids, labels, stage, **kwargs):
-    if stage == "end2end" and kwargs.get("alpha") == 1:
-        return logit_loss(student, student(ids)[0], labels, **kwargs)
-    compiled = getattr(teacher, "_viesi_compiled_body", None)
-    last, refs = (compiled(ids) if compiled is not None
-                  else teacher_body(teacher, ids, stage == "layerwise"))
-    selected = [refs[i] for i in layer_map(len(refs), len(student.core.layers))] if stage == "layerwise" else None
+def distillation_loss(student, teacher, ids, labels, stage, *, retrieval=None,
+                      retrieval_weight=0., **kwargs):
+    if retrieval is None and retrieval_weight:
+        raise ValueError("Retrieval alignment has no source labels")
+    if retrieval is not None:
+        if stage != "end2end" or not math.isfinite(retrieval_weight) or retrieval_weight <= 0:
+            raise ValueError("Retrieval alignment requires positive weight and E2E training")
+    # Finish the frozen teacher first, before retaining student activations.
+    selected = None
+    if stage != "end2end" or kwargs.get("alpha") != 1:
+        compiled = getattr(teacher, "_viesi_compiled_body", None)
+        last, refs = (compiled(ids) if compiled is not None
+                      else teacher_body(teacher, ids, stage == "layerwise"))
+        if stage == "layerwise":
+            selected = [refs[i] for i in layer_map(len(refs), len(student.core.layers))]
+        else:
+            kwargs.update(teacher=teacher, teacher_hidden=last)
+    if retrieval is not None:
+        # FSDP averages gradients. Count aligned tokens once per microbatch,
+        # outside activation checkpointing, including ranks with plain text only.
+        count = retrieval[..., 1].ge(0).sum()
+        world = 1
+        if dist.is_initialized():
+            dist.all_reduce(count)
+            world = dist.get_world_size()
+        hidden, match, _ = student(ids, retrieval=retrieval)
+        return (logit_loss(student, hidden, labels, **kwargs)
+                + match * (world * retrieval_weight) / count.clamp_min(1))
     hidden, match, _ = student(ids, selected)
     if stage == "layerwise":
         return match
-    return logit_loss(student, hidden, labels, teacher=teacher, teacher_hidden=last, **kwargs)
+    return logit_loss(student, hidden, labels, **kwargs)
 
 
 def compile_teacher_body(teacher, need_layers, **options):

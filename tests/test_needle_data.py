@@ -77,7 +77,8 @@ def test_raw_packed_blocks_and_invalid_weights(tmp_path):
                           needle_loss_weight=weight)
 
 
-def test_default_first_400_synthetic_examples_are_disjoint_from_fixed_probes():
+@pytest.mark.parametrize("varied", [False, True])
+def test_first_400_synthetic_examples_are_disjoint_from_fixed_probes(varied):
     """Check generated records and questions, without making claims about external corpora."""
     from benchmarks.bench_niah_1m import (
         RECALL_DEPTHS, RECALL_LENGTHS, RECALL_SEED, RECALL_TRIALS, cases, holdout_passkey,
@@ -99,7 +100,7 @@ def test_default_first_400_synthetic_examples_are_disjoint_from_fixed_probes():
     filler = [ord(".")] * 4096
     pairs = itertools.repeat((filler, filler), 400)
     synthetic = 0
-    for ids, labels, weights in mix_needles(tokenizer, pairs):
+    for ids, labels, weights in mix_needles(tokenizer, pairs, varied_passkeys=varied):
         if labels == ids:
             continue
         synthetic += 1

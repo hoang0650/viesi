@@ -239,7 +239,8 @@ def main(argv=None):
         "checkpoint": checkpoint, "device": str(device),
         "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "dtype": args.dtype, "chunk_size": args.chunk_size or model.config.prefill_chunk_size,
-        "model_settings": {name: getattr(model.config, name) for name in options},
+        "model_settings": {name: getattr(model.config, name) for name in
+                           (*options, "global_retrieval_heads", "global_retrieval_scale")},
         "lengths": args.lengths, "depths": args.depths, "trials": args.trials,
         "seed": args.seed, "max_new_tokens": args.max_new_tokens,
         "decode_metric": "end-to-end cached greedy steps incl. finite checks, host sync and terminal EOS; excludes first prefill prediction",

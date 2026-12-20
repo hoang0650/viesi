@@ -219,13 +219,24 @@ class MultiHeadLatentAttention(nn.Module):
         self.static_kv_cache = False
         self.use_global_mla = False
         self.global_kv_dtype = "native"
+        self.global_retrieval_heads = 0
+        self.global_retrieval_scale = 1.0
         self.rotary = None
         self.q_norm = None
         self.k_norm = None
 
     def rotate(self, t, offset):
         """Apply the configured RoPE at an absolute token offset."""
-        return t if self.rotary is None else self.rotary(t, offset)
+        if self.rotary is None:
+            return t
+        # Content heads stay position independent. Both Q and K pass here,
+        # including paged history and Ulysses before it partitions heads.
+        n = self.global_retrieval_heads
+        if n == 0:
+            return self.rotary(t, offset)
+        if n == self.num_heads:
+            return t
+        return torch.cat((t[:, :n], self.rotary(t[:, n:], offset)), dim=1)
 
     def enable_qk_norm(self, eps):
         self.q_norm = nn.RMSNorm(self.head_dim, eps=eps)
@@ -233,7 +244,12 @@ class MultiHeadLatentAttention(nn.Module):
 
     def _query(self, linear, batch, length):
         q = self._shape(linear, batch, length)
-        return q if self.q_norm is None else self.q_norm(q).to(q.dtype)
+        if self.q_norm is not None:
+            q = self.q_norm(q).to(q.dtype)
+        if self.global_retrieval_scale != 1:
+            n = self.global_retrieval_heads
+            q = torch.cat((q[:, :n] * self.global_retrieval_scale, q[:, n:]), dim=1)
+        return q
 
     def _keys(self, latent, batch, length):
         k = self._shape(self.k_up(latent), batch, length)
@@ -315,7 +331,8 @@ class MultiHeadLatentAttention(nn.Module):
         mask = mask.masked_fill(~allowed, float("-inf"))
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=dropout, is_causal=False)
 
-    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None):
+    def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None,
+                retrieval=None, ngram=None):
         if self.rotary is not None and self.zeta_rope:
             raise ValueError("Qwen RoPE and experimental zeta RoPE are mutually exclusive")
         if self.use_global_mla:
@@ -326,10 +343,18 @@ class MultiHeadLatentAttention(nn.Module):
             batch, length, _ = x.shape
             h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
             q_lin, latent = self._q_and_latent(h)
-            q = self._query(q_lin, batch, length)
-            result, cache = global_attention(self, q, latent, kv_cache, use_cache)
-            out = x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
-            return (out, cache) if use_cache else out
+            # Only the terminal dense reader may discard unrequested rows.
+            # Keep every latent, including chunks with no requested logits.
+            if ngram is not None and ngram.keep < length:
+                start = length - ngram.keep
+                x, q_lin = x[:, start:], q_lin[:, start:]
+            q = self._query(q_lin, batch, x.size(1))
+            result, auxiliary = global_attention(self, q, latent, kv_cache, use_cache,
+                                                  retrieval=retrieval, ngram=ngram)
+            out = x if x.size(1) == 0 else x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
+            return (out, auxiliary) if use_cache or retrieval is not None else out
+        if retrieval is not None:
+            raise ValueError("Only Global MLA accepts retrieval supervision")
         if isinstance(kv_cache, AttnRing) or (use_cache and kv_cache is None and self.static_kv_cache):
             return self._forward_ring(x, kv_cache if isinstance(kv_cache, AttnRing) else None,
                                       use_cache, prefill_start)
@@ -467,8 +492,16 @@ class HybridBlock(nn.Module):
             self.core = LinearSSMBlock(config)
 
     def forward(self, x: torch.Tensor, cache: Optional[torch.Tensor] = None, use_cache: bool = False,
-                *, prefill_start: Optional[int] = None):
+                *, prefill_start: Optional[int] = None, retrieval=None, ngram=None):
         parallel = getattr(self, "sequence_parallel", None)
+        if ngram is not None:
+            if parallel is not None or retrieval is not None or not self.use_attention or not self.core.use_global_mla:
+                raise ValueError("N-gram memory requires unsharded Global MLA inference")
+            return self.core(x, kv_cache=cache, use_cache=use_cache, ngram=ngram)
+        if retrieval is not None:
+            if parallel is not None or not self.use_attention or cache is not None or use_cache:
+                raise ValueError("Expected uncached, unsharded Global MLA for retrieval supervision")
+            return self.core(x, retrieval=retrieval)
         if parallel is not None:
             if cache is not None or use_cache or prefill_start is not None:
                 raise ValueError("Sequence parallel training does not accept a cache")

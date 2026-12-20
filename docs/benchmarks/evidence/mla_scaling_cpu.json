@@ -1,0 +1,255 @@
+{
+  "schema": "viesi-tiny-4record-v1",
+  "checkpoint_gate_eligible": false,
+  "device": "cpu",
+  "torch": "2.15.0+cpu",
+  "dtype": "float32",
+  "threads": 1,
+  "tokenizer": "UTF-8 bytes plus EOS",
+  "training": "varied-passkey 500 steps plus 200 single-record updates",
+  "train_tokens": 716800,
+  "prior": {
+    "order": 4,
+    "window": 36,
+    "gain": 5.0,
+    "min_matches": 2
+  },
+  "single_trials": 12,
+  "four_record_trials": 12,
+  "queries_per_four_record_trial": 4,
+  "max_new_tokens": 12,
+  "runs": [
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 4.673004150390625e-05,
+        "same_argmax": true
+      },
+      "context_tokens": 4096,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 429912,
+      "median_prefill_ms": 181.131,
+      "median_cached_step_ms": 8.637
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 6.67572021484375e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 8192,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 855896,
+      "median_prefill_ms": 207.512,
+      "median_cached_step_ms": 12.075
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 6.198883056640625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 16384,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 1707864,
+      "median_prefill_ms": 448.779,
+      "median_cached_step_ms": 18.745
+    },
+    {
+      "seed": 73,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 3.337860107421875e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 32768,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 48,
+      "correct_by_record_order": [
+        12,
+        12,
+        12,
+        12
+      ],
+      "all_four_correct": 12,
+      "seen_test_values": 0,
+      "cache_bytes": 3411800,
+      "median_prefill_ms": 1026.978,
+      "median_cached_step_ms": 34.184
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 4.291534423828125e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 4096,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 20,
+      "correct_by_record_order": [
+        7,
+        5,
+        5,
+        3
+      ],
+      "all_four_correct": 1,
+      "seen_test_values": 0,
+      "cache_bytes": 429912,
+      "median_prefill_ms": 132.09,
+      "median_cached_step_ms": 7.557
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 2.384185791015625e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 8192,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 18,
+      "correct_by_record_order": [
+        5,
+        4,
+        5,
+        4
+      ],
+      "all_four_correct": 1,
+      "seen_test_values": 0,
+      "cache_bytes": 855896,
+      "median_prefill_ms": 204.524,
+      "median_cached_step_ms": 10.663
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 5.245208740234375e-06,
+        "same_argmax": true
+      },
+      "context_tokens": 16384,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 15,
+      "correct_by_record_order": [
+        4,
+        4,
+        4,
+        3
+      ],
+      "all_four_correct": 1,
+      "seen_test_values": 0,
+      "cache_bytes": 1707864,
+      "median_prefill_ms": 434.155,
+      "median_cached_step_ms": 19.361
+    },
+    {
+      "seed": 101,
+      "parameters": 69078,
+      "chunk_size": 8192,
+      "cache_parity": {
+        "max_abs_error": 1.33514404296875e-05,
+        "same_argmax": true
+      },
+      "context_tokens": 32768,
+      "prompts": 60,
+      "single_correct": 12,
+      "single_by_depth": {
+        "10": 4,
+        "50": 4,
+        "90": 4
+      },
+      "four_record_correct": 17,
+      "correct_by_record_order": [
+        4,
+        5,
+        5,
+        3
+      ],
+      "all_four_correct": 1,
+      "seen_test_values": 0,
+      "cache_bytes": 3411800,
+      "median_prefill_ms": 912.401,
+      "median_cached_step_ms": 41.267
+    }
+  ]
+}

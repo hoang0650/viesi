@@ -64,8 +64,43 @@ def _sparse_head_worker(rank, root):
             assert forward_calls == ([max(1, valid_on_first)] if rank == 0 else [3, 3, 3, 2])
             if rank == 0:
                 assert calls == forward_calls  # No backward recomputation for a single tile.
+        _check_distributed_alignment(rank)
     finally:
         dist.destroy_process_group()
+
+
+def _check_distributed_alignment(rank):
+    """A document-only rank contributes CE but no source-position labels."""
+    import copy
+    import random
+
+    from benchmarks.bench_mla_retrieval import build, examples
+    from scripts.llama3_to_viesi import distill
+    from torch.distributed.device_mesh import init_device_mesh
+
+    core = build("focused", 23)
+    full = distill.StageModel(copy.deepcopy(core), checkpoint_layers=False)
+    sharded = distill.shard_student(core, init_device_mesh("cpu", (2,)),
+                                   checkpoint_layers=True, mixed_precision=False)
+    ids, labels, pairs = examples(random.Random(7), batch=2)
+    pairs[0].fill_(-1)
+    labels[0] = ids[0]
+    h, alignment, _ = full(ids, retrieval=pairs)
+    ce = F.cross_entropy(full.logits(h)[:, :-1].transpose(1, 2), labels[:, 1:], reduction="none")
+    expected = (ce.sum(1) / labels[:, 1:].ne(-100).sum(1)).mean() + .35 * alignment / 7
+    expected.backward()
+    local = slice(rank, rank + 1)
+    actual = distill.distillation_loss(
+        sharded, None, ids[local], labels[local], "end2end", alpha=1.,
+        retrieval=pairs[local], retrieval_weight=.35, sparse=True,
+        token_weights=torch.ones_like(labels[local], dtype=torch.float32), chunk=17)
+    actual.backward()
+    mean = actual.detach().clone()
+    dist.all_reduce(mean)
+    torch.testing.assert_close(mean / 2, expected)
+    for (name, a), (_, b) in zip(full.named_parameters(), sharded.named_parameters(), strict=True):
+        torch.testing.assert_close(b.grad.full_tensor(), a.grad, atol=3e-6, rtol=2e-4,
+                                   msg=lambda message: f"{name}: {message}")
 
 
 @pytest.mark.skipif(not dist.is_available() or not dist.is_gloo_available(), reason="requires Gloo")
@@ -138,9 +173,10 @@ def test_kl_only_skips_ce(monkeypatch):
     assert scores.grad.count_nonzero()
 
 
-@pytest.mark.parametrize("alpha", [0., .5])
-def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_path, monkeypatch, alpha):
+@pytest.mark.parametrize("alpha,align", [(0., False), (.5, False), (.5, True)])
+def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_path, monkeypatch, alpha, align):
     import itertools
+    import re
     from types import SimpleNamespace
 
     import numpy as np
@@ -162,6 +198,9 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
             return {str(i): i for i in range(64)}
 
         def encode(self, text, add_special_tokens=False):
+            if align:
+                return [int(part) + 2 if part.isdigit() else 12 + sum(map(ord, part)) % 52
+                        for part in re.findall(r"\d|\D+", text)]
             # A compact encoding lets the complete MQAR example fit on CPU.
             return [2 + sum(map(ord, text[i:i + 12])) % 62 for i in range(0, len(text), 12)]
 
@@ -181,7 +220,8 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
     save_core(model, cfg)
     dcp.save({"model": distill.StageModel(model).state_dict()}, checkpoint_id=source)
     data = tmp_path / "corpus.bin"
-    (2 + np.arange(8 * 96, dtype="<u4") % 62).tofile(data)
+    length = 192 if align else 96
+    (2 + np.arange(8 * length, dtype="<u4") % 62).tofile(data)
     counter = itertools.count()
 
     def setup():
@@ -192,7 +232,7 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
     def tiny_checkpoint(args):
         # Replace only the fixed 36-layer/4096-token input contract.
         assert args.seq_len == 4096
-        args.seq_len = 96
+        args.seq_len = length
 
     monkeypatch.setattr(distill, "setup", setup)
     monkeypatch.setattr(e2e, "validate_checkpoint", tiny_checkpoint)
@@ -203,24 +243,48 @@ def test_stage2_cli_weighted_resume_matches_continuous_and_checks_cursor(tmp_pat
 
     def record(student, frozen, ids, labels, **kw):
         assert (frozen is None) == (alpha == 0)
-        seen.append((ids.clone(), labels.clone(), kw["token_weights"].clone()))
+        assert (kw["retrieval"] is not None) == align
+        seen.append((ids.clone(), labels.clone(), kw["token_weights"].clone(), kw["retrieval"]))
         return real_loss(student, frozen, ids, labels, **kw)
 
     monkeypatch.setattr(e2e, "e2e_loss", record)
 
-    def run(output, stop, *extra, coefficient=alpha):
+    def run(output, stop, *extra, coefficient=alpha, paired=align):
         seen.clear()
+        options = (["--global-retrieval-heads", "1", "--global-retrieval-scale", "1.5",
+                    "--retrieval-weight", ".35", "--varied-passkeys"] if align else [])
+        if align:
+            # The two related examples straddle the step-one DCP boundary.
+            options += ["--seed", "12"]
+        if paired:
+            options.append("--paired-passkeys")
         e2e.main(["--checkpoint", str(cfg), "--dcp", str(source), "--output", str(output),
                   "--data", str(data), "--micro-batch-size", "2", "--grad-accum", "2",
                   "--steps", "4", "--stop-after", str(stop), "--logit-chunk", "16",
                   "--warmup", "4", "--lr", ".001", "--alpha", str(coefficient),
-                  "--no-compile-teacher", *extra])
+                  "--no-compile-teacher", *options, *extra])
         return list(seen)
 
     full, split = tmp_path / "full", tmp_path / "split"
     all_batches = run(full, 2)
-    assert any(w.max() == 8 and w.min() == 0 for _, _, w in all_batches)
+    assert any(w.max() == 8 and w.min() == 0 for _, _, w, _ in all_batches)
+    if align:
+        assert any((pairs >= 0).any() for _, _, _, pairs in all_batches)
+        left, right = all_batches[1], all_batches[2]
+        assert torch.equal(left[0][1, :-10], right[0][0, :-10])
+        assert not torch.equal(left[0][1, -8:-1], right[0][0, -8:-1])
     first = run(split, 1)
+    if align:
+        with pytest.raises(ValueError, match="resume.*config"):
+            run(split, 2, "--resume", "--global-retrieval-scale", "2")
+        with pytest.raises(ValueError, match="Resume arguments"):
+            run(split, 2, "--resume", "--retrieval-weight", ".1")
+        with pytest.raises(ValueError, match="Resume arguments"):
+            run(split, 2, "--resume", paired=False)
+    else:
+        signature = json.loads(json.loads((split / "resume.json").read_text())["signature"])
+        assert not any("retrieval" in key for key in signature)
+        assert "paired_passkeys" not in signature
     with pytest.raises(ValueError, match="Resume arguments"):
         # Changing the objective must fail even when the parameter groups match.
         run(split, 2, "--resume", coefficient=.75 if alpha else .5)
