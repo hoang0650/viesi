@@ -176,14 +176,12 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
         k_tile = _FLASH_TILE
     outputs = []
     annotated_keys = []
-    start = 0 if ngram is None else q.shape[-2] - ngram.keep
-    if start:
-        # Only for a terminal, token-wise readout. Unrequested rows still
-        # contribute their full K/V to every later query and to the cache.
-        outputs.append(q.new_zeros(q.size(0), q.size(1), start, q.size(3)))
-    for begin in range(start, q.shape[-2], q_tile):
-        end = min(begin + q_tile, q.shape[-2])
-        qr = layer.rotate(q[:, :, begin:end], prefix + begin)
+    # The terminal reader can request just the trailing queries. The diagonal
+    # and rotary positions still use the unpruned latent sequence's offsets.
+    start = latent.size(1) - q.size(2)
+    for begin in range(start, latent.size(1), q_tile):
+        end = min(begin + q_tile, latent.size(1))
+        qr = layer.rotate(q[:, :, begin - start:end - start], prefix + begin)
         # Initialize with the diagonal, which always has at least one valid
         # key per row. Every prefix block can then use non-causal FlashAttention.
         k, v = _project(layer, latent[:, begin:end], prefix + begin)
@@ -202,6 +200,9 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
             lse = total
             offset += part.shape[1]
         outputs.append(out.to(q.dtype))
+    if not outputs:
+        # A zero-length query still appends the entire chunk to the cache below.
+        outputs.append(q)
     result = outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)
     if retrieval is not None:
         return result, retrieval_loss(q[:, :heads], torch.cat(annotated_keys, dim=2), retrieval)

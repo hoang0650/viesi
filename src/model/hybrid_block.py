@@ -343,10 +343,15 @@ class MultiHeadLatentAttention(nn.Module):
             batch, length, _ = x.shape
             h = fused_rms_norm(x, self.norm) if isinstance(self.norm, nn.RMSNorm) else self.norm(x)
             q_lin, latent = self._q_and_latent(h)
-            q = self._query(q_lin, batch, length)
+            # Only the terminal dense reader may discard unrequested rows.
+            # Keep every latent, including chunks with no requested logits.
+            if ngram is not None and ngram.keep < length:
+                start = length - ngram.keep
+                x, q_lin = x[:, start:], q_lin[:, start:]
+            q = self._query(q_lin, batch, x.size(1))
             result, auxiliary = global_attention(self, q, latent, kv_cache, use_cache,
                                                   retrieval=retrieval, ngram=ngram)
-            out = x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
+            out = x if x.size(1) == 0 else x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))
             return (out, auxiliary) if use_cache or retrieval is not None else out
         if retrieval is not None:
             raise ValueError("Only Global MLA accepts retrieval supervision")

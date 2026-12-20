@@ -293,6 +293,36 @@ python -m benchmarks.bench_mla_scaling --continuation --seeds 2026 --lengths 409
 python -m benchmarks.mla_error_trace --seed 101 --output outputs/error_trace.json
 ```
 
+### Reducing reader overhead on CPU
+
+The [paired CPU timings](benchmarks/evidence/mla_reader_cost_cpu.json)
+compare the reader in commit `a5056f0` with three changes. A dense terminal
+Global MLA projects only requested output rows and runs its feed-forward
+network on that suffix. All latent keys and values remain available.
+Bounded integer n-grams use a single stable sort when they fit losslessly
+in a signed 64-bit key, with a lexicographic fallback. For one query,
+small batches and short windows, the reader intersects supported spans
+before comparing local token pairs.
+
+Both implementations used the same seed-101 weights, one CPU thread and
+the two-match byte reader with continuation gain 6. Each length used
+12 harbour questions twice in opposite orders after warm-up. All greedy
+outputs agreed, including one incorrect answer at each length. The largest
+logit difference on the two warm-up suffix checks was below 0.000001.
+At 4K the median prefill fell from 62.49 to 57.59 ms and the median
+cached step from 4.43 to 4.28 ms. At 32K those times went from 550.45
+to 468.56 ms and 21.68 to 19.68 ms. Persistent cache sizes were identical.
+These timings cover one shared CPU and the existing byte reader only.
+The 12 selected questions per length do not constitute the four-query
+group test.
+
+To repeat, supply a trusted checkout of the reference commit. The command
+imports Python source from its `src` directory.
+
+```bash
+python -m benchmarks.bench_mla_reader_cost --reference-src ../reference/src --output outputs/reader-cost.json
+```
+
 ## What the H100 reports establish
 
 The [aggregate and six original SHA-256 hashes](benchmarks/evidence/v039_h100_pilots.json) separate the pilots from the [layerwise step 19,530 GGUF](VIESI_8B_MODEL_CARD.md). No GPU measurement was taken after these code changes.

@@ -1,0 +1,64 @@
+{
+  "schema": "viesi-tiny-reader-cost-v1",
+  "checkpoint_gate_eligible": false,
+  "seed": 101,
+  "train_tokens": 716800,
+  "parameters": 69078,
+  "device": "cpu",
+  "threads": 1,
+  "torch": "2.15.0+cpu",
+  "dtype": "float32",
+  "tokenizer": "UTF-8 bytes plus EOS",
+  "prior": {
+    "order": 4,
+    "window": 36,
+    "gain": 5.0,
+    "min_matches": 2,
+    "continuation_gain": 6.0
+  },
+  "runs": [
+    {
+      "context_tokens": 4096,
+      "distinct_prompts": 12,
+      "exact": 11,
+      "identical_outputs": true,
+      "max_abs_logit_error": 9.5367431640625e-07,
+      "reference": {
+        "prefills": 24,
+        "cached_steps": 168,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 62.487,
+        "median_cached_step_ms": 4.433
+      },
+      "optimized": {
+        "prefills": 24,
+        "cached_steps": 168,
+        "cache_bytes": 429912,
+        "median_prefill_ms": 57.593,
+        "median_cached_step_ms": 4.279
+      }
+    },
+    {
+      "context_tokens": 32768,
+      "distinct_prompts": 12,
+      "exact": 11,
+      "identical_outputs": true,
+      "max_abs_logit_error": 4.76837158203125e-07,
+      "reference": {
+        "prefills": 24,
+        "cached_steps": 168,
+        "cache_bytes": 3411800,
+        "median_prefill_ms": 550.452,
+        "median_cached_step_ms": 21.684
+      },
+      "optimized": {
+        "prefills": 24,
+        "cached_steps": 168,
+        "cache_bytes": 3411800,
+        "median_prefill_ms": 468.555,
+        "median_cached_step_ms": 19.679
+      }
+    }
+  ],
+  "reference_commit": "a5056f053500ab0508b8a6a481da29027b2a52cd"
+}

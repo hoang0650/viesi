@@ -42,11 +42,25 @@ class NGramMemory:
         if length <= self.order:
             return torch.full_like(ids, -1, dtype=torch.long)
         grams = ids.unfold(1, self.order, 1)
-        idx = torch.arange(grams.size(1), device=ids.device).expand(batch, -1)
-        for column in reversed(grams.unbind(-1)):
-            idx = idx.gather(1, column.gather(1, idx).argsort(dim=1, stable=True))
-        sorted_grams = grams.gather(1, idx[..., None].expand_as(grams))
-        same = (sorted_grams[:, 1:] == sorted_grams[:, :-1]).all(-1)
+        # Pack into a signed int64 only when every ID fits its field. The
+        # fallback handles large vocabularies, negative IDs and long grams.
+        packed = ids if self.order == 1 else None
+        if 1 < self.order <= 8 and batch and ids.device.type == "cpu":
+            bits = 63 // self.order
+            low, high = torch.aminmax(ids)
+            if low.item() >= 0 and high.item() < 1 << bits:
+                packed = grams[:, :, 0].long().clone()
+                for column in grams.unbind(-1)[1:]:
+                    packed.bitwise_left_shift_(bits).bitwise_or_(column)
+        if packed is not None:
+            values, idx = packed.sort(dim=1, stable=True)
+            same = values[:, 1:] == values[:, :-1]
+        else:
+            idx = torch.arange(grams.size(1), device=ids.device).expand(batch, -1)
+            for column in reversed(grams.unbind(-1)):
+                idx = idx.gather(1, column.gather(1, idx).argsort(dim=1, stable=True))
+            sorted_grams = grams.gather(1, idx[..., None].expand_as(grams))
+            same = (sorted_grams[:, 1:] == sorted_grams[:, :-1]).all(-1)
         second = same & ~F.pad(same[:, :-1], (1, 0))
         previous = torch.where(second, idx[:, :-1] + self.order, -1)
         links = torch.full_like(idx, -1).scatter(1, idx[:, 1:], previous)
@@ -91,10 +105,45 @@ class NGramContext:
         # Clone so a small tail cannot pin the entire prefill's link buffer.
         return self.options, self.tokens, self.recent[:, -1, 1:].clone()
 
+    def _interval_bias(self, starts, q, k_start, k_len):
+        """For one CPU query, visit supported spans instead of scanning the key tile."""
+        opts = self.options
+        k_end = k_start + k_len
+        active = torch.zeros((starts.size(0), 1, 1, k_len), dtype=torch.bool, device=starts.device)
+        check_pair = opts.continuation_gain and q >= 1 and k_end > 2
+        follows = torch.zeros_like(active) if check_pair else None
+        for b, row in enumerate(starts.tolist()):
+            valid = sorted(s for s in row if s >= 0 and s < k_end and s + opts.window > k_start)
+            # Any m consecutive equal-width spans intersect from the last
+            # start to the first end. Merge their intersections before scoring.
+            spans = []
+            for first, last in zip(valid, valid[opts.min_matches - 1:]):
+                lo, hi = max(k_start, last), min(k_end, first + opts.window)
+                if lo >= hi:
+                    continue
+                if spans and lo <= spans[-1][1]:
+                    spans[-1] = (spans[-1][0], hi)
+                else:
+                    spans.append((lo, hi))
+            for lo, hi in spans:
+                active[b, 0, 0, lo-k_start:hi-k_start] = True
+                if follows is not None and hi > 2:
+                    lo = max(2, lo)
+                    ids = self.tokens[b]
+                    match = ids[lo-2:hi-2] == ids[q-1]
+                    match &= ids[lo-1:hi-1] == ids[q]
+                    follows[b, 0, 0, lo-k_start:hi-k_start] = match
+        bias = active * opts.gain
+        if follows is not None:
+            bias.add_(follows * opts.continuation_gain)
+        return bias
+
     def bias(self, q_start, q_len, k_start, k_len):
         """Require support from distinct grams, then apply the gain at most once."""
         begin = q_start - (self.tokens.size(1) - self.recent.size(1))
         starts = self.recent[:, begin:begin + q_len]
+        if q_len == 1 and starts.device.type == "cpu" and starts.size(0) <= 4 and self.options.window <= 64:
+            return self._interval_bias(starts[:, 0], q_start, k_start, k_len)
         ends = torch.where(starts.ge(0), starts + self.options.window, starts)
         events = torch.zeros((*starts.shape[:2], k_len + 1), dtype=torch.int32, device=starts.device)
         one = torch.ones_like(starts, dtype=events.dtype)
