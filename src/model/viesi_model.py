@@ -336,10 +336,11 @@ class ViesiModel(nn.Module):
                     module.eps = float(config.rms_norm_eps)
 
     def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1,
-                               continuation_gain=0.):
+                               continuation_gain=0., copy_gain=0.):
         """Opt into a CPU inference prior on the final Global MLA layer.
 
         This is a runtime override, never a checkpoint or training setting.
+        A positive copy_gain adds supported attention mass to source-token logits.
         Use gain=0 to disable it and start a fresh cache after any change.
         """
         from .ngram_memory import NGramMemory
@@ -348,9 +349,10 @@ class ViesiModel(nn.Module):
             raise ValueError("N-gram memory needs Global MLA retrieval heads")
         if gain and self.config.use_mod:
             raise ValueError("Chunk-wide MoD routing does not guarantee causal n-gram reads")
-        if continuation_gain and not gain:
-            raise ValueError("Continuation bias requires an enabled n-gram reader")
-        self._ngram_memory = NGramMemory(gain, order, window, min_matches, continuation_gain) if gain else None
+        if (continuation_gain or copy_gain) and not gain:
+            raise ValueError("Continuation and copy biases require an enabled n-gram reader")
+        self._ngram_memory = (NGramMemory(gain, order, window, min_matches, continuation_gain, copy_gain)
+                              if gain else None)
 
     def configure_long_context(self, **options):
         """Update runtime options before prefill. Start a fresh cache after changing them."""
@@ -512,6 +514,8 @@ class ViesiModel(nn.Module):
                     and not self.config.use_recurrent_depth and not self.config.enable_safety_guard):
                 keep = min(keep, max(0, num_logits_to_keep))
             context = memory.prepare(input_ids, previous, keep)
+            if memory.copy_gain and num_logits_to_keep is not None:
+                context.copy_from = context.tokens.size(1) - max(0, num_logits_to_keep)
         elif previous is not None and previous.ngram_history is not None:
             raise ValueError("Start a fresh cache after disabling n-gram memory")
 
@@ -579,6 +583,8 @@ class ViesiModel(nn.Module):
                 h_logits = h_logits[:, -num_logits_to_keep :]
             h_norm = self.final_norm(h_logits)
             logits = self._readout(h_norm)
+            if context is not None and context.options.copy_gain:
+                context.add_copy_logits(logits)
 
         loss: Optional[torch.Tensor] = None
         if labels is not None:

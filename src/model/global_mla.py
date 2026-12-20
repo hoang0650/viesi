@@ -90,7 +90,7 @@ def _flash_kernel(q):
     return None
 
 
-def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0):
+def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0, copies=None, offset=0):
     if flash is not None:
         out, lse = flash(q, k, v, 0.0, causal)[:2]
         # Some CUDA builds pad statistics to the kernel's sequence alignment.
@@ -106,6 +106,15 @@ def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0):
         if causal:
             mask = torch.ones(scores.shape[-2:], device=q.device, dtype=torch.bool).triu(1)
             scores = scores.masked_fill(mask, -torch.inf)
+        if copies is not None:
+            # Retain only supported scores, before normalization. The final
+            # denominator must include every key tile, including unsupported keys.
+            supported = bias[:, 0] > 0
+            if causal:
+                supported.masked_fill_(mask, False)
+            b, row, col = supported.nonzero(as_tuple=True)
+            if b.numel():
+                copies.append((b, row, col + offset, scores[b, :heads, row, col]))
         lse = scores.logsumexp(-1, keepdim=True)
         weights = (scores - lse).exp()
         if dropout:
@@ -189,16 +198,24 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
             # Diagonal tiles cover every key once, including the shorter tail.
             annotated_keys.append(k[:, :heads])
         bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, prefix + begin, end - begin)
-        out, lse = _tile(qr, k, v, True, flash, dropout, bias, layer.global_retrieval_heads)
+        # A nonterminal reader may need every attention row even when the LM
+        # head consumes just one. Do not retain copy scores for earlier tiles.
+        collect = ngram is not None and ngram.options.copy_gain and prefix + end > ngram.copy_from
+        copies = [] if collect else None
+        out, lse = _tile(qr, k, v, True, flash, dropout, bias, layer.global_retrieval_heads,
+                         copies, prefix + begin)
         offset = 0
         for part in _prefix_blocks(cache, latent, begin, k_tile):
             k, v = _project(layer, part, offset)
             bias = None if ngram is None else ngram.bias(prefix + begin, end - begin, offset, part.size(1))
-            other, part_lse = _tile(qr, k, v, False, flash, dropout, bias, layer.global_retrieval_heads)
+            other, part_lse = _tile(qr, k, v, False, flash, dropout, bias, layer.global_retrieval_heads,
+                                    copies, offset)
             total = torch.logaddexp(lse, part_lse)
             out = torch.lerp(out, other, (part_lse - total).exp())
             lse = total
             offset += part.shape[1]
+        if copies:
+            ngram.record_copy(copies, prefix + begin, lse)
         outputs.append(out.to(q.dtype))
     if not outputs:
         # A zero-length query still appends the entire chunk to the cache below.

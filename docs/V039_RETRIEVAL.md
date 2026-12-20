@@ -323,6 +323,90 @@ imports Python source from its `src` directory.
 python -m benchmarks.bench_mla_reader_cost --reference-src ../reference/src --output outputs/reader-cost.json
 ```
 
+## 4K retrieval with Qwen3 segmentation on CPU
+
+**The 8B checkpoint still has 0/12 measured inline.** The [subword
+experiment](benchmarks/evidence/mla_subword_cpu.json) trains a new
+142,710-parameter model on one CPU thread in FP32. It uses the
+[Qwen3-8B tokenizer](https://huggingface.co/Qwen/Qwen3-8B/blob/b968826d9c46dd6066d109eabc6255188de91218/tokenizer.json)
+from the teacher revision. The runner checks its SHA-256 and never
+downloads weights or emits checkpoint gate evidence.
+
+To keep the model small, the runner assigns each native ID encountered
+one distinct row in a fixed 1,024-row vocabulary. Training uses 119 IDs.
+New input IDs get unused rows only after training, for 549 IDs in total.
+All output rows compete at each step. An unmapped winner counts as a
+miss. The two-layer model receives 716,800 training tokens over the same
+500 + 200 single-record updates. Training filler samples individual
+character tokens. The fixed inline probe still concatenates encoded
+segments. Every four-record prompt round-trips through the tokenizer at
+exactly 4,096 tokens. No test code appeared in synthetic training.
+
+### What changed
+
+The [theatre and one-letter contrast sets](../benchmarks/mla_subword_cases.py)
+became development data. Before generation, the four-token reader requiring
+two matches gave the first digit of the requested code a bonus on **0/96**
+questions. Looking for a single token with exactly one prior occurrence
+gave it a bonus on **96/96**, without boosting the first digit of any
+rival. That measures where attention can look. The model still has to
+generate seven correct digits and stop.
+
+An optional output bias now uses the attention distribution from the last
+Global MLA reader. For each content head, normalize over **all** causal
+keys across pages. Keep the mass on keys supported by the reader, average
+it over content heads and sum it by source token ID. Add this mass times
+`copy_gain` to the normal language model logits. The reader receives no
+target, answer length or digit mask. Unsupported positions contribute
+nothing. Greedy decoding, EOS handling and the 12-token budget stay fixed.
+The new gain defaults to zero. Start a fresh cache after changing it.
+It adds temporary work and stores no new model or optimizer tensors.
+
+### Paired results and limits
+
+Within each seed, all four modes use identical weights and prompts. The
+[library holdout](../benchmarks/mla_subword_holdout.py) was frozen before
+scoring and has new names, values, filler and templates. Half of the
+registers use names separated by one letter. Only the requested name
+changes within each register. One group passes when all four answers
+match. Counts below follow seeds 73, 101 and 2026, each out of 12.
+
+* The original four-token settings gave 0, 2 and 2 on inline prompts
+  and zero complete library groups for each seed.
+* Unigram matching with region and continuation gains of 5 and 6 gave
+  12/12 inline at every seed and 6, 9 and 12 library groups. Increasing
+  those gains to 8 and 12 gave 10, 9 and 12 groups.
+* Adding an output gain of 8 to the stronger reader gave **10, 12 and
+  11 library groups**, or 46, 48 and 47 individual answers out of 48.
+  Seed 101 stopped one digit early on three library questions before
+  this change and on none afterwards. **Seed 2026 lost one group**.
+  The gain therefore stays opt-in. Inline remained 12/12 on all three.
+  The theatre set gave 11, 11 and 12 groups and the one-letter set gave
+  11, 10 and 12.
+
+The three seeds reuse the same questions. On the library set the stronger
+reader alone took 61–66 ms median prefill and 5.22–5.47 ms per cached
+step across seeds. With the output bias those medians were 78–81 ms and
+6.50–7.25 ms. Modes ran in fixed order on a shared CPU. These observations
+include load variation. Both paths stored 429,912 bytes of mixer cache,
+excluding workspaces. The speed comparison in the preceding section
+used the byte model without the output bias.
+
+Next, test the frozen settings with repeated occurrences of the same name,
+queries that require abstention, and variable-length values. Track false
+copies and early stops alongside exact match. The experiment does not
+establish general recall, performance with the full 8B output vocabulary,
+or reliable subword retrieval beyond 4K.
+
+To reproduce locally with a trusted copy of the pinned tokenizer, use
+the training dependencies and run the following command.
+
+```bash
+python -m benchmarks.bench_mla_subword --tokenizer /path/to/tokenizer.json --compare-copy --seeds 73 101 2026 --output outputs/subword.json
+```
+
+Set `VIESI_QWEN_TOKENIZER` to that file for the offline integration tests.
+
 ## What the H100 reports establish
 
 The [aggregate and six original SHA-256 hashes](benchmarks/evidence/v039_h100_pilots.json) separate the pilots from the [layerwise step 19,530 GGUF](VIESI_8B_MODEL_CARD.md). No GPU measurement was taken after these code changes.

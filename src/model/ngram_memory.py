@@ -1,7 +1,7 @@
 """Optional inference prior for content heads in the last Global MLA layer."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 import torch
@@ -12,14 +12,15 @@ import torch.nn.functional as F
 class NGramMemory:
     """Favor continuations of unambiguous repeated token sequences.
 
-    No vocabulary or text-format assumptions. The prior never generates or
-    copies tokens directly. It only changes attention scores on content heads.
+    No vocabulary or text-format assumptions. The optional copy term uses
+    supported attention mass to bias logits. Greedy decoding is unchanged.
     """
     gain: float = 5.
     order: int = 4
     window: int = 36
     min_matches: int = 1
     continuation_gain: float = 0.
+    copy_gain: float = 0.
 
     def __post_init__(self):
         if not math.isfinite(self.gain) or self.gain <= 0:
@@ -30,6 +31,8 @@ class NGramMemory:
             raise ValueError("min_matches must be between one and the n-gram window")
         if not math.isfinite(self.continuation_gain) or self.continuation_gain < 0:
             raise ValueError("Expected a finite nonnegative continuation gain")
+        if not math.isfinite(self.copy_gain) or self.copy_gain < 0:
+            raise ValueError("Expected a finite nonnegative copy gain")
 
     def links(self, ids):
         """At each gram end, return the start of its sole prior continuation or -1.
@@ -100,6 +103,23 @@ class NGramContext:
     tokens: torch.Tensor
     recent: torch.Tensor
     keep: int
+    copy_from: int = field(default=0, init=False)
+    copy_terms: list = field(default_factory=list, init=False, repr=False)
+
+    def record_copy(self, copies, q_start, lse):
+        """Normalize once across pages and average probabilities over content heads."""
+        for b, row, pos, scores in copies:
+            log_z = lse[b, :scores.size(1), row, 0]
+            mass = (scores - log_z).exp().mean(dim=1)
+            self.copy_terms.append((b, row + q_start, self.tokens[b, pos].long(), mass))
+
+    def add_copy_logits(self, logits):
+        """Sum repeated token IDs in the requested suffix. Nothing enters the cache."""
+        first = self.tokens.size(1) - logits.size(1)
+        for b, q, token, mass in self.copy_terms:
+            keep = q >= first
+            logits.index_put_((b[keep], q[keep] - first, token[keep]),
+                              (mass[keep] * self.options.copy_gain).to(logits.dtype), accumulate=True)
 
     def history(self):
         # Clone so a small tail cannot pin the entire prefill's link buffer.

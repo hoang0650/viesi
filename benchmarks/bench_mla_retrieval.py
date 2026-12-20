@@ -31,6 +31,7 @@ VARIANTS = {"baseline": (0, 1., 0.), "aligned": (1, 1., .35), "focused": (1, 1.5
 class Bytes:
     """One token per UTF-8 byte plus EOS. No text normalization or answer filtering."""
     eos_token_id = 256
+    vocab_size = 257
 
     def encode(self, text, add_special_tokens=False):
         return list(text.encode())
@@ -66,38 +67,47 @@ def examples(rng, batch=BATCH, length=LENGTH):
     return ids, labels, torch.stack((dst, src), dim=-1)
 
 
-def build(variant, seed):
+def build(variant, seed, vocab_size=257):
     torch.manual_seed(seed)
-    cfg = make_config(257, 48, 2, 96, 2, 24, 2, (1,), True)
+    cfg = make_config(vocab_size, 48, 2, 96, 2, 24, 2, (1,), True)
     cfg.ssm_d_conv, cfg.ssm_d_state = 12, 8
     cfg.global_retrieval_heads, cfg.global_retrieval_scale, _ = VARIANTS[variant]
     return ViesiModel(cfg)
 
 
-def stage2_examples(rng, varied=False):
+def stage2_examples(rng, varied=False, tokenizer=None):
     """Use the production passkey formatter and weighted query, space, digits and EOS."""
     batch, length = RECIPES["stage2-passkey"]
     alphabet = string.ascii_letters + "    ,?!.\n: "
-    rows = (format_needle(Bytes(), list("".join(rng.choices(alphabet, k=length)).encode()),
+    tok = tokenizer if tokenizer is not None else Bytes()
+    # Sample single-token filler units so BPE merges cannot shorten a training block.
+    units = [tok.encode(c) for c in alphabet]
+    if any(len(unit) != 1 for unit in units):
+        raise ValueError("Expected single-token filler units")
+    alphabet_ids = [unit[0] for unit in units]
+    rows = (format_needle(tok, rng.choices(alphabet_ids, k=length),
                           "passkey", rng, align=True, varied_passkeys=varied) for _ in range(batch))
     return next(micro_batches(rows, batch))
 
 
-def train(variant, seed, steps, recipe="short"):
-    rng = random.Random(401)
-    model = build(variant, seed)
+def train(variant, seed, steps, recipe="short", *, tokenizer=None, initial=None, data_seed=401, lr=.003):
+    rng = random.Random(data_seed)
+    tok = tokenizer if tokenizer is not None else Bytes()
+    if tokenizer is not None and recipe == "short":
+        raise ValueError("Short random ASCII examples require byte tokens")
+    model = (initial if initial is not None else build(variant, seed, tok.vocab_size)).train()
     student = StageModel(model, checkpoint_layers=False)
-    opt = torch.optim.AdamW(model.parameters(), lr=.003, foreach=False)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, foreach=False)
     weight = VARIANTS[variant][2]
     batch, length = RECIPES[recipe]
     times, seen = [], set()
     for _ in range(steps):
         if recipe != "short":
-            ids, labels, weights, pairs = stage2_examples(rng, varied=recipe == "varied-passkey")
+            ids, labels, weights, pairs = stage2_examples(rng, varied=recipe == "varied-passkey", tokenizer=tok)
         else:
             ids, labels, pairs = examples(rng)
             weights = None
-        seen.update(Bytes().decode(row) for row in ids[:, -8:-1].tolist())
+        seen.update(tok.decode(row) for row in ids[:, -8:-1].tolist())
         start = perf_counter()
         opt.zero_grad(set_to_none=True)
         loss = distillation_loss(student, None, ids, labels, "end2end", alpha=1., sparse=True,
@@ -116,7 +126,7 @@ def train(variant, seed, steps, recipe="short"):
 
 
 @torch.inference_mode()
-def greedy(model, ids, timings=None):
+def greedy(model, ids, timings=None, *, eos_token_id=Bytes.eos_token_id):
     x = torch.tensor([ids])
     start = perf_counter()
     out = model.prefill(x, num_logits_to_keep=1)
@@ -128,7 +138,7 @@ def greedy(model, ids, timings=None):
         if not torch.isfinite(out.logits).all():
             raise FloatingPointError("Non-finite logits")
         t = out.logits[:, -1:].argmax(-1)
-        if t.item() == Bytes.eos_token_id:
+        if t.item() == eos_token_id:
             break
         tokens.append(t.item())
         if i < 11:
