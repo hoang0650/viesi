@@ -27,6 +27,9 @@ class RecurrentDepthConfig:
     enable_critical_line_prior: bool = False
     enable_gue_loss: bool = False
     enable_alignment_loss: bool = False
+    enable_fixed_depth: bool = False
+    enable_contraction_exit: bool = False
+    contraction_threshold: float = 0.95
 
 
 @dataclass
@@ -41,6 +44,85 @@ class RecurrentDepthOutput:
     alignment_score: Optional[torch.Tensor] = None
     trace_scores: Optional[torch.Tensor] = None
     reasoning_summary: Optional[torch.Tensor] = None
+    steps_by_token: Optional[torch.Tensor] = None
+    flop_savings_fraction: Optional[torch.Tensor] = None
+
+
+class VerifiableDepthBlock(nn.Module):
+    """Matched, token-local refinement ablation using the verifiable depth cell.
+
+    The historical anchor bank and halting head pool the entire sequence. Both
+    ablation arms use the final state of each token without either pooled signal.
+    Only an explicit anchor mask restricts participation. Dynamic compaction is
+    intended for eager execution and can cost more than the skipped projections.
+    """
+
+    def __init__(self, config: RecurrentDepthConfig) -> None:
+        super().__init__()
+        from ..reasoning.verifiable import RefinementCell
+
+        if config.enable_fixed_depth == config.enable_contraction_exit or config.enable_verifiable_depth:
+            raise ValueError("Select exactly one of fixed, contraction or legacy verifiable depth")
+        if type(config.max_loops) is not int or config.max_loops < (2 if config.enable_contraction_exit else 1):
+            raise ValueError("Invalid max_loops for the selected depth policy")
+        if (type(config.contraction_threshold) not in (int, float)
+                or not 0 < config.contraction_threshold < 1):
+            raise ValueError("contraction_threshold must be between zero and one")
+        self.max_steps = config.max_loops
+        self.threshold = config.contraction_threshold if config.enable_contraction_exit else None
+        self.cell = RefinementCell(config.hidden_dim, self.max_steps)
+
+    def forward(self, hidden: torch.Tensor, anchor_mask: Optional[torch.Tensor] = None) -> RecurrentDepthOutput:
+        batch, length, dim = hidden.shape
+        current = hidden.reshape(-1, dim)
+        counts = torch.zeros(batch * length, device=hidden.device, dtype=torch.float32)
+        rows = None  # Dense first passes avoid gather/scatter on all tokens.
+        if anchor_mask is not None:
+            if anchor_mask.shape != hidden.shape[:2]:
+                raise ValueError("anchor_mask must match the batch and sequence dimensions")
+            mask = anchor_mask.to(device=hidden.device, dtype=torch.bool)
+            rows = mask.flatten().nonzero().flatten()
+
+        previous_delta = None
+        for step in range(self.max_steps):
+            if rows is not None and rows.numel() == 0:
+                break
+            before = current if rows is None else current.index_select(0, rows)
+            after = self.cell(before, step).to(dtype=hidden.dtype)
+            if rows is None:
+                current = after
+                counts.add_(1)
+            else:
+                current = current.index_copy(0, rows, after)
+                counts[rows] += 1
+            if self.threshold is None or step + 1 == self.max_steps:
+                continue
+            # Hard routing is detached. Gradients flow through every executed cell.
+            delta = torch.linalg.vector_norm(after.detach().float() - before.detach().float(), dim=-1)
+            if previous_delta is not None:
+                ratio = delta / (previous_delta + 1e-6)
+                keep = ~(ratio < self.threshold)
+                rows = keep.nonzero().flatten() if rows is None else rows[keep]
+                delta = delta[keep]
+            previous_delta = delta
+
+        current = current.reshape_as(hidden)
+        active = counts > 0
+        num_active = active.sum()
+        denom = num_active.clamp_min(1)
+        # Each active step performs 14 * dim**2 projection FLOPs. This fraction
+        # excludes routing, activations and the rest of the backbone.
+        saved = (self.max_steps * num_active - counts.sum()) / (denom * self.max_steps)
+        return RecurrentDepthOutput(
+            hidden_states=current,
+            carry_state=current.detach(),
+            avg_loops=counts.mean(),
+            early_exit_rate=(active & (counts < self.max_steps)).sum() / denom,
+            active_anchor_rate=active.float().mean(),
+            verifier_loss=counts.new_zeros(()),
+            steps_by_token=counts.view(batch, length),
+            flop_savings_fraction=saved,
+        )
 
 
 class _LatentRefinementCell(nn.Module):
@@ -60,11 +142,16 @@ class _LatentRefinementCell(nn.Module):
 
 
 class RecurrentHiddenSpaceDepthLoop(nn.Module):
-    """Recurrent latent refinement loop without host-device sync stalls."""
+    """Recurrent latent refinement with an optional eager token-local policy."""
 
     def __init__(self, config: RecurrentDepthConfig) -> None:
         super().__init__()
         self.config = config
+        if type(config.enable_contraction_exit) is not bool or type(config.enable_fixed_depth) is not bool:
+            raise ValueError("Depth policy flags must be boolean")
+        if config.enable_contraction_exit or config.enable_fixed_depth:
+            self.verifiable = VerifiableDepthBlock(config)
+            return
         if config.shared_weights:
             self.cells = nn.ModuleList([_LatentRefinementCell(config.hidden_dim, config.dropout)])
         else:
@@ -151,6 +238,11 @@ class RecurrentHiddenSpaceDepthLoop(nn.Module):
         anchor_score_cache: Optional[torch.Tensor] = None,
         use_cache: bool = False,
     ) -> RecurrentDepthOutput:
+        if isinstance(self.verifiable, VerifiableDepthBlock):
+            current = hidden_states
+            if carry_state is not None:
+                current = 0.5 * (current + carry_state.to(dtype=current.dtype))
+            return self.verifiable(current, anchor_mask=anchor_mask)
         if self.verifiable is not None:
             statement = h_anchor_ref if h_anchor_ref is not None else hidden_states
             verified = self.verifiable(hidden_states, statement=statement)

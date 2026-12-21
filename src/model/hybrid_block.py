@@ -222,8 +222,23 @@ class MultiHeadLatentAttention(nn.Module):
         self.global_retrieval_heads = 0
         self.global_retrieval_scale = 1.0
         self.rotary = None
+        self.spectral_rope = None
         self.q_norm = None
         self.k_norm = None
+
+    def enable_spectral_rope(self, kind="zeta", dim=8, base=10000., scale=1.):
+        """Add the optional Global MLA positional branch before training."""
+        from .spectral_rope import ZetaSpectralRoPE
+
+        if not self.use_global_mla or self.zeta_rope or self.rotary is not None:
+            raise ValueError("Spectral RoPE requires Global MLA without content RoPE")
+        if self.spectral_rope is not None:
+            raise ValueError("Spectral RoPE is already enabled")
+        ref = self.q_kv.weight
+        self.spectral_rope = ZetaSpectralRoPE(
+            self.hidden_size, self.kv_latent_dim, self.num_heads, kind=kind, dim=dim,
+            base=base, scale=scale, device=ref.device, dtype=ref.dtype,
+        )
 
     def rotate(self, t, offset):
         """Apply the configured RoPE at an absolute token offset."""
@@ -333,6 +348,8 @@ class MultiHeadLatentAttention(nn.Module):
 
     def forward(self, x: torch.Tensor, kv_cache=None, use_cache: bool = False, *, prefill_start=None,
                 retrieval=None, ngram=None):
+        if self.spectral_rope is not None and (not self.use_global_mla or self.rotary is not None):
+            raise ValueError("Spectral RoPE requires Global MLA without content RoPE")
         if self.rotary is not None and self.zeta_rope:
             raise ValueError("Qwen RoPE and experimental zeta RoPE are mutually exclusive")
         if self.use_global_mla:
@@ -349,6 +366,11 @@ class MultiHeadLatentAttention(nn.Module):
                 start = length - ngram.keep
                 x, q_lin = x[:, start:], q_lin[:, start:]
             q = self._query(q_lin, batch, x.size(1))
+            if self.spectral_rope is not None:
+                start = length - x.size(1)
+                prefix = 0 if kv_cache is None else kv_cache.length
+                q_pe = self.spectral_rope.query(h[:, start:], prefix + start)
+                q = torch.cat((q, q_pe), dim=-1)
             result, auxiliary = global_attention(self, q, latent, kv_cache, use_cache,
                                                   retrieval=retrieval, ngram=ngram)
             out = x if x.size(1) == 0 else x + self.o_proj(self.dropout(result.transpose(1, 2).reshape_as(x)))

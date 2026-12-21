@@ -89,13 +89,13 @@ The [saved H100 results and source hashes](benchmarks/evidence/v039_h100_pilots.
 | Needle-focused E2E step 100 (two H100s, BF16) | Saved after 100 optimizer steps at 4,096 tokens per sequence (1,638,400 tokens processed). Median aggregate throughput: 546.13 tok/s over steps 11–100. Peak allocated training memory: 33.06 GiB per GPU. Final logged loss: 1.0682 (KL + CE, not perplexity). |
 | E2E step 100, 4K inline passkey probe | 0/12 exact across three needle depths. The 10/12 gate was not met; retrieval above 4K and the longest executable context remain unmeasured for step 100. |
 
-All 12 step-100 answers had seven digits. Eight were the same wrong string. The format was consistent while the retrieval gate failed. No maximum beyond the 4K test, held-out accuracy gain or post-fix GPU speedup has been established for that pilot.
+All 12 step-100 answers had seven digits. Six began with the correct digit and eight were the same wrong string, `7999444`. The format was consistent while the retrieval gate failed. No maximum beyond the 4K test, held-out accuracy gain or post-fix GPU speedup has been established for that pilot.
 
 ## How to use the weights
 
 The release artifact is `viesi-8b-layerwise-step19530-bf16.gguf`: native VIESI BF16, 16,994,651,168 bytes (15.83 GiB), with 431 strictly converted tensors. On an x86-64 CPU using 10 configured threads, conversion took 243.42 s; cold reload plus two greedy tokens took 92.34 s; combined conversion/verification peak RSS was 33.30 GiB. Logits were finite. These are smoke measurements, not sustained decode throughput.
 
-Verify the file against the distribution's `SHA256SUMS`. The command below requires the separate native GGUF runtime used for the layerwise conversion, with Python 3.12 and CPU PyTorch 2.8. This v0.3.9 training checkout does not contain its `native_gguf` module.
+Verify the file against the distribution's `SHA256SUMS`. The command below requires the separate native GGUF runtime used for the layerwise conversion, with Python 3.12 and CPU PyTorch 2.8. Run it in that original runtime. The [new schema-1 exporter and verifier](V039_SPECTRAL.md#native-gguf) in this research checkout use the same module name. Compatibility with the distributed step-19,530 file has not been verified.
 
 ```bash
 python -m pip install -e . gguf==0.19.0 transformers==4.57.6

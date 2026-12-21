@@ -33,6 +33,11 @@ _LONG_CONTEXT_KEYS = (
     "global_retrieval_heads", "global_retrieval_scale",
 )
 
+_SPECTRAL_KEYS = (
+    "spectral_rope", "spectral_rope_dim", "spectral_rope_scale", "complex_ssm",
+    "spectral_loss", "spectral_loss_interval", "spectral_loss_weight",
+)
+
 
 @dataclass
 class ViesiConfig:
@@ -90,8 +95,31 @@ class ViesiConfig:
     global_kv_dtype: str = "native"
     global_retrieval_heads: int = 0
     global_retrieval_scale: float = 1.0
+    spectral_rope: Optional[str] = None
+    spectral_rope_dim: int = 8
+    spectral_rope_scale: float = 1.0
+    complex_ssm: Optional[str] = None
+    spectral_loss: Optional[str] = None
+    spectral_loss_interval: int = 32
+    spectral_loss_weight: float = 0.01
 
     def validate_long_context(self):
+        local_depth = self.recurrent_depth.enable_contraction_exit or self.recurrent_depth.enable_fixed_depth
+        if (self.spectral_rope or self.complex_ssm or self.spectral_loss or local_depth) and (
+                self.use_mod or (self.use_recurrent_depth and not local_depth)):
+            raise ValueError("Causal spectral trials require use_mod=False and token-local or disabled depth")
+        if self.spectral_rope not in (None, "standard", "random", "zeta"):
+            raise ValueError("Unknown spectral_rope")
+        if self.spectral_rope and (self.long_context_rope or not self.global_mla_indices):
+            raise ValueError("spectral_rope needs Global MLA without long_context_rope")
+        if self.complex_ssm not in (None, "standard", "zeta") or (
+                self.complex_ssm and (self.ssm_impl != "mamba2" or self.attention_interval == 1)):
+            raise ValueError("complex_ssm requires Mamba-2 and standard or zeta frequencies")
+        if self.spectral_loss not in (None, "gue", "orthogonal") or (self.spectral_loss and (
+                not self.global_mla_indices or self.latent_dim < 2 or self.recurrent_depth.enable_gue_loss
+                or type(self.spectral_loss_interval) is not int or self.spectral_loss_interval < 1
+                or not math.isfinite(self.spectral_loss_weight) or self.spectral_loss_weight <= 0)):
+            raise ValueError("Invalid spectral_loss, cadence or Global MLA configuration")
         if (type(self.global_retrieval_heads) is not int
                 or not 0 <= self.global_retrieval_heads <= self.num_heads
                 or (self.global_retrieval_heads and not self.global_mla_indices)):
@@ -142,6 +170,9 @@ class ViesiConfig:
             if int(self.max_loops) <= 0:
                 self.use_recurrent_depth = False
         self.validate_long_context()
+        if not self.use_recurrent_depth and (
+                self.recurrent_depth.enable_contraction_exit or self.recurrent_depth.enable_fixed_depth):
+            raise ValueError("The selected depth policy requires use_recurrent_depth")
         self.global_mla_layer_indices = tuple(self.global_mla_layer_indices)
         if len(set(self.global_mla_layer_indices)) != len(self.global_mla_layer_indices):
             raise ValueError('Duplicate Global MLA indices')
@@ -223,7 +254,7 @@ class ViesiConfig:
             static_kv_cache=bool(m.get("static_kv_cache", str(m.get("ssm_impl", "diagonal")) == "mamba2")),
             global_mla_layer_idx=m.get("global_mla_layer_idx"),
             global_mla_layer_indices=tuple(m.get("global_mla_layer_indices", ())),
-            **{key: m[key] for key in _LONG_CONTEXT_KEYS if key in m},
+            **{key: m[key] for key in _LONG_CONTEXT_KEYS + _SPECTRAL_KEYS if key in m},
             rms_norm_eps=m.get("rms_norm_eps"),
             attention_qk_norm=bool(m.get("attention_qk_norm", False)),
             intermediate_size=m.get("intermediate_size"),
@@ -242,6 +273,13 @@ class ViesiConfig:
         model = asdict(self)
         moe = model.pop("mod_moe")
         recurrent = model.pop("recurrent_depth")
+        # Older DCP signatures and serialized sidecars must stay byte-identical.
+        for key in _SPECTRAL_KEYS:
+            if model[key] == self.__dataclass_fields__[key].default:
+                model.pop(key)
+        for key in ("enable_contraction_exit", "enable_fixed_depth", "contraction_threshold"):
+            if key in recurrent and recurrent[key] == RecurrentDepthConfig.__dataclass_fields__[key].default:
+                recurrent.pop(key)
         recurrent["enabled"] = self.use_recurrent_depth
         recurrent["verifier_loss_weight"] = self.verifier_loss_weight
         return {"model": model, "mod_moe": moe, "recurrent_depth": recurrent}
@@ -325,6 +363,13 @@ class ViesiModel(nn.Module):
         for i in config.global_mla_indices:
             self.layers[i]["hybrid"].core.use_global_mla = True
         self.configure_long_context()
+        for i, layer in enumerate(self.layers):
+            block = layer["hybrid"]
+            if config.spectral_rope and i in config.global_mla_indices:
+                block.core.enable_spectral_rope(kind=config.spectral_rope, dim=config.spectral_rope_dim,
+                                                scale=config.spectral_rope_scale)
+            if config.complex_ssm and not block.use_attention:
+                block.core.enable_complex_state(kind=config.complex_ssm)
         self.recurrent_depth = (
             RecurrentHiddenSpaceDepthLoop(config.recurrent_depth) if config.use_recurrent_depth else None
         )
@@ -336,7 +381,7 @@ class ViesiModel(nn.Module):
                     module.eps = float(config.rms_norm_eps)
 
     def configure_ngram_memory(self, *, gain=0., order=4, window=36, min_matches=1,
-                               continuation_gain=0., copy_gain=0.):
+                               continuation_gain=0., copy_gain=0., latest=False):
         """Opt into a CPU inference prior on the final Global MLA layer.
 
         This is a runtime override, never a checkpoint or training setting.
@@ -349,9 +394,9 @@ class ViesiModel(nn.Module):
             raise ValueError("N-gram memory needs Global MLA retrieval heads")
         if gain and self.config.use_mod:
             raise ValueError("Chunk-wide MoD routing does not guarantee causal n-gram reads")
-        if (continuation_gain or copy_gain) and not gain:
+        if (continuation_gain or copy_gain or latest) and not gain:
             raise ValueError("Continuation and copy biases require an enabled n-gram reader")
-        self._ngram_memory = (NGramMemory(gain, order, window, min_matches, continuation_gain, copy_gain)
+        self._ngram_memory = (NGramMemory(gain, order, window, min_matches, continuation_gain, copy_gain, latest)
                               if gain else None)
 
     def configure_long_context(self, **options):
@@ -409,6 +454,8 @@ class ViesiModel(nn.Module):
         """Active SSM kernel: ``mamba_ssm``, ``fla``, or ``pytorch``."""
         if self.config.ssm_impl != "mamba2":
             return "pytorch"
+        if self.config.complex_ssm:
+            return "pytorch_complex"
         from .mamba2_block import active_ssm_backend
 
         return active_ssm_backend()
@@ -481,6 +528,7 @@ class ViesiModel(nn.Module):
         num_logits_to_keep: Optional[int] = None,
         *,
         _prefill_start: Optional[int] = None,
+        optimizer_step: Optional[int] = None,
     ) -> ViesiOutput:
         if input_ids.ndim != 2:
             raise ValueError(f"Expected input_ids [B, T], got {tuple(input_ids.shape)}")
@@ -599,6 +647,12 @@ class ViesiModel(nn.Module):
                 + self.config.verifier_loss_weight * verifier_loss.to(dtype=ce_loss.dtype)
             )
             # GUE is its own term so a zero verifier weight does not drop it.
+            if self.training and self.config.spectral_loss:
+                from ..reasoning.spectral_loss import projection_penalty
+
+                penalty = projection_penalty(self, optimizer_step)
+                if penalty is not None:
+                    loss = loss + self.config.spectral_loss_weight * penalty
             # The contraction prior stays inside verifier_loss and needs that weight.
             if self.training and self.config.recurrent_depth.enable_gue_loss:
                 from viesi.reasoning.riemann_priors import gue_log_gas_loss
@@ -720,10 +774,13 @@ class ViesiClient:
         input_ids: torch.Tensor,
         labels: torch.Tensor,
         optimizer: torch.optim.Optimizer,
+        *,
+        optimizer_step: Optional[int] = None,
     ) -> Dict[str, float]:
         self.model.train()
         optimizer.zero_grad(set_to_none=True)
-        out = self.model(input_ids=input_ids.to(self.device), labels=labels.to(self.device))
+        out = self.model(input_ids=input_ids.to(self.device), labels=labels.to(self.device),
+                         optimizer_step=optimizer_step)
         assert out.loss is not None
         out.loss.backward()
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
@@ -734,6 +791,32 @@ class ViesiClient:
             "aux_loss": float(out.aux_loss.detach().cpu()) if out.aux_loss is not None else 0.0,
             "verifier_loss": float(out.verifier_loss.detach().cpu()) if out.verifier_loss is not None else 0.0,
         }
+
+    def lookup_records(self, history, keys, *, record, query, separator, eos, max_new_tokens):
+        """Opt-in closed-world lookup. Return None on absence, generated IDs on a hit.
+
+        Each row of history contains delimited records. Keys may span multiple
+        tokens. An incomplete generation has no trailing EOS and is left intact.
+        """
+        from .ngram_memory import record_support
+
+        memory = self.model._ngram_memory
+        if (memory is None or not memory.latest or keys.ndim != 2 or memory.order != keys.size(1) + 1
+                or torch.device(self.device).type != "cpu" or max_new_tokens < 1):
+            raise ValueError("Use CPU latest memory with order equal to key width + 1")
+        if query in (record, separator, eos) or keys.eq(query).any():
+            raise ValueError("Reserve a distinct query token")
+        hits = record_support(history, keys, record=record, separator=separator, eos=eos)
+        rows = hits.nonzero().flatten()
+        result = [None] * len(history)
+        if rows.numel():
+            q = keys[rows]
+            prompt = torch.cat((history[rows], q.new_full((len(q), 1), query), q,
+                                q.new_full((len(q), 1), separator)), dim=1)
+            tokens = self.generate(prompt, max_new_tokens=max_new_tokens)["token_ids"]
+            for row, ids in zip(rows.tolist(), tokens[:, prompt.size(1):].tolist()):
+                result[row] = ids[:ids.index(eos) + 1] if eos in ids else ids
+        return result
 
     def generate(
         self,

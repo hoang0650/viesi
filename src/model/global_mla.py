@@ -73,6 +73,8 @@ class GlobalLatentCache:
 def _project(layer, latent, offset):
     batch, length = latent.shape[:2]
     k = layer.rotate(layer._keys(latent, batch, length), offset)
+    if layer.spectral_rope is not None:
+        k = torch.cat((k, layer.spectral_rope.key(latent, offset)), dim=-1)
     return k, layer._shape(layer.v_up(latent), batch, length)
 
 
@@ -100,7 +102,9 @@ def _tile(q, k, v, causal, flash, dropout, bias=None, heads=0, copies=None, offs
     # even when FlashAttention is unavailable. Only the square diagonal tile
     # needs a causal mask, because all earlier blocks precede every query.
     with torch.autocast(device_type=q.device.type, enabled=False):
-        scores = (q.float() @ k.float().transpose(-1, -2)) * (q.shape[-1] ** -0.5)
+        # V retains the original head width even when position coordinates
+        # are appended to Q and K. A closed gate preserves the content scale.
+        scores = (q.float() @ k.float().transpose(-1, -2)) * (v.shape[-1] ** -0.5)
         if bias is not None:
             scores[:, :heads].add_(bias)
         if causal:
@@ -129,7 +133,7 @@ def _prefix_blocks(cache, latent, begin, tile):
         yield from latent[:, :begin].split(tile, dim=1)
 
 
-def retrieval_loss(q, k, pairs):
+def retrieval_loss(q, k, pairs, *, head_dim=None):
     """Sum source-position CE over annotated answers, averaging over content heads.
 
     pairs[b, i] = (destination, source), with (-1, -1) padding. A destination
@@ -140,7 +144,8 @@ def retrieval_loss(q, k, pairs):
     pos = (dst - 1).clamp_min(0)
     rows = q.gather(2, pos[:, None, :, None].expand(-1, q.size(1), -1, q.size(3)))
     with torch.autocast(device_type=q.device.type, enabled=False):
-        scores = (rows.float() @ k.float().transpose(-1, -2)) * (q.size(-1) ** -0.5)
+        width = q.size(-1) if head_dim is None else head_dim
+        scores = (rows.float() @ k.float().transpose(-1, -2)) * (width ** -0.5)
         future = torch.arange(k.size(2), device=q.device) > pos[:, None, :, None]
         scores = scores.masked_fill(future, -torch.inf)
         targets = src[:, None, :].expand(-1, q.size(1), -1)
@@ -163,7 +168,10 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
             raise ValueError("Retrieval supervision requires uncached Global MLA with retrieval heads")
     if cache is not None and cache.dtype != layer.global_kv_dtype:
         raise ValueError("Start a fresh cache after changing global_kv_dtype")
-    if torch.is_grad_enabled() and q.is_cuda and cache is None and not use_cache:
+    # The decoupled branch has unequal QK and V widths. Keep its original
+    # content scale and bounded score tiles on every backend.
+    spectral = layer.spectral_rope is not None
+    if not spectral and torch.is_grad_enabled() and q.is_cuda and cache is None and not use_cache:
         # Keep FlashAttention's native backward for end-to-end training. Exclude
         # the math backend so unsupported shapes cannot silently allocate N x N.
         from torch.nn.attention import SDPBackend, sdpa_kernel
@@ -178,7 +186,7 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
         return output, None
 
     # Only the reference kernel accepts a per-row contextual prior.
-    flash = _flash_kernel(q) if not dropout and ngram is None else None
+    flash = _flash_kernel(q) if not spectral and not dropout and ngram is None else None
     q_tile, k_tile = (_FLASH_TILE, _FLASH_TILE) if flash else (_QUERY_TILE, _KEY_TILE)
     if ngram is not None and ngram.keep == 1:
         # One query has a small score vector even over a full projection tile.
@@ -222,7 +230,8 @@ def global_attention(layer, q, latent, cache, use_cache, *, retrieval=None, ngra
         outputs.append(q)
     result = outputs[0] if len(outputs) == 1 else torch.cat(outputs, dim=2)
     if retrieval is not None:
-        return result, retrieval_loss(q[:, :heads], torch.cat(annotated_keys, dim=2), retrieval)
+        return result, retrieval_loss(q[:, :heads], torch.cat(annotated_keys, dim=2), retrieval,
+                                      head_dim=layer.head_dim)
     if use_cache:
         if cache is None:
             cache = GlobalLatentCache(dtype=layer.global_kv_dtype)

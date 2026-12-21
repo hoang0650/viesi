@@ -118,7 +118,9 @@ def main():
     for block in model.layers:
         core = block["hybrid"].core
         if hasattr(core, "A_log") and hasattr(core, "dt_bias"):
-            for val in bias_half_lives(core.A_log, core.dt_bias).detach().cpu().tolist():
+            rotary = getattr(core, "complex_state_kind", None) is not None
+            half = bias_half_lives(core.A_log, core.dt_bias, complex_state=rotary)
+            for val in half.detach().cpu().tolist():
                 if math.isfinite(val) and val > 0:
                     free_horizons.append(val)
     report = {"kind": a.kind, "source": "measured_on_final_checkpoint", "checkpoint": ckpt,

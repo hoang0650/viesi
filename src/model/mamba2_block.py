@@ -155,8 +155,12 @@ def _negative_A(A: torch.Tensor) -> torch.Tensor:
     return -F.softplus(A.float())
 
 
-def bias_half_lives(A_log, dt_bias):
+def bias_half_lives(A_log, dt_bias, *, complex_state=False):
     """Token half-lives at zero input-dependent dt, using the actual SSD recurrence."""
+    if complex_state:
+        from .spectral_ssm import damping
+
+        return math.log(2) / (damping(A_log) * F.softplus(dt_bias.float()))
     return math.log(2) / (-_negative_A(A_log) * F.softplus(dt_bias.float()))
 
 
@@ -164,9 +168,9 @@ def bias_half_lives(A_log, dt_bias):
 def ensure_long_horizon_ssm_heads_(model, max_target_len=1_048_576, fraction=0.25):
     """Seed the slowest heads once at the layerwise -> E2E boundary.
 
-    Preserve head ordering and split the log-rate correction equally between
-    softplus(A_log) and softplus(dt_bias). Only these tiny vectors are gathered
-    under FSDP2. The learned, input-dependent dt can still change the horizon.
+    Preserve head ordering. With real SSD, split the log-rate correction equally
+    between softplus(A_log) and softplus(dt_bias). With bounded rotary damping,
+    adjust only dt_bias. Input-dependent dt can still change the horizon.
     """
     if not 0 <= fraction <= 1 or not math.isfinite(max_target_len) or max_target_len < 1:
         raise ValueError("Invalid fraction or target length")
@@ -195,7 +199,8 @@ def ensure_long_horizon_ssm_heads_(model, max_target_len=1_048_576, fraction=0.2
         if not isinstance(block, Mamba2Block):
             continue
         a, bias = full(block.A_log).float().clone(), full(block.dt_bias).float().clone()
-        half = bias_half_lives(a, bias)
+        rotary = block.complex_state_kind is not None
+        half = bias_half_lives(a, bias, complex_state=rotary)
         if not torch.isfinite(half).all() or (half <= 0).any():
             raise ValueError("Invalid Mamba decay parameters")
         count = max(1, round(fraction * block.nheads))
@@ -203,6 +208,12 @@ def ensure_long_horizon_ssm_heads_(model, max_target_len=1_048_576, fraction=0.2
         upper = min(float(max_target_len), 1_000_000.0)
         target = torch.logspace(math.log10(upper), math.log10(upper / 10),
                                 count, device=a.device, dtype=torch.float32)
+        if rotary:
+            # Keep bounded sigma intact, so the full correction goes to dt.
+            rate = F.softplus(bias[indices]) * (half[indices] / target)
+            bias[indices] = rate + torch.log(-torch.expm1(-rate))
+            write(block.dt_bias, bias)
+            continue
         scale = (half[indices] / target).sqrt()
         for vector, param in ((a, block.A_log), (bias, block.dt_bias)):
             rate = F.softplus(vector[indices]) * scale
@@ -608,6 +619,8 @@ def _fused_rms_norm_cuda(x: torch.Tensor, norm: nn.RMSNorm) -> torch.Tensor:
 class Mamba2Block(nn.Module):
     """Mamba-2 mixer: fused scan when it matches, otherwise the PyTorch SSD reference."""
 
+    complex_state_kind: Optional[str] = None
+
     def __init__(
         self,
         d_model: int,
@@ -657,6 +670,53 @@ class Mamba2Block(nn.Module):
         self.dropout = nn.Dropout(dropout)
         self.backend_name = "pytorch"
 
+    def enable_complex_state(self, kind: str = "zeta") -> None:
+        """Configure before loading weights or creating any decode cache."""
+        from .spectral_ssm import rotary_frequencies
+
+        omega = rotary_frequencies(kind, self.d_state)
+        if self.complex_state_kind is None:
+            self.register_buffer("complex_omega", omega, persistent=False)
+            self.register_load_state_dict_post_hook(self._restore_complex_state)
+        self.complex_state_kind = kind
+        self.complex_omega = omega.to(self.A_log.device)
+        self._protect_state_precision()
+
+    def _state_parameters(self):
+        return self.A_log, self.D, self.dt_bias, self.conv_bias, self.norm.weight
+
+    def _protect_state_precision(self):
+        for p in self._state_parameters():
+            if p.dtype != torch.float32:
+                p.data = p.data.float()
+            p._no_weight_decay = True
+
+    def _restore_complex_state(self, module, incompatible_keys):
+        # assign=True can materialize parameters without moving any buffers.
+        from .spectral_ssm import rotary_frequencies
+
+        self.complex_omega = rotary_frequencies(self.complex_state_kind, self.d_state).to(self.A_log.device)
+        self._protect_state_precision()
+
+    def _apply(self, fn, recurse=True):
+        if self.complex_state_kind is None:
+            return super()._apply(fn, recurse=recurse)
+        from .spectral_ssm import rotary_frequencies
+
+        # Preserve FP32 values *before* a parent .bfloat16() rounds them.
+        keep = {id(t) for p in self._state_parameters() for t in (p, p.grad) if t is not None}
+
+        def protected(t):
+            result = fn(t)
+            if t is self.complex_omega:
+                # to_empty() leaves even nonpersistent buffers uninitialized.
+                return rotary_frequencies(self.complex_state_kind, self.d_state).to(result.device)
+            if id(t) in keep and result.dtype != torch.float32:
+                return t.to(device=result.device, dtype=torch.float32)
+            return result
+
+        return super()._apply(protected, recurse=recurse)
+
     def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
         incoming = dict(state_dict)
         if "dt_bias" not in incoming and any(not k.startswith("_") for k in incoming):
@@ -667,8 +727,9 @@ class Mamba2Block(nn.Module):
             return super().load_state_dict(incoming, strict=strict)
 
     def forward(self, x: torch.Tensor, state: Optional[tuple[torch.Tensor, torch.Tensor]] = None, use_cache: bool = False):
-        self.backend_name = active_ssm_backend()
-        h = fused_rms_norm(x, self.norm)
+        rotary = self.complex_state_kind is not None
+        self.backend_name = "pytorch_complex" if rotary else active_ssm_backend()
+        h = self.norm(x.float()).to(x.dtype) if rotary else fused_rms_norm(x, self.norm)
         proj = self.in_proj(h)
         x_inner, z, B, C, dt = proj.split(
             [self.d_inner, self.d_inner, self.d_state, self.d_state, self.nheads],
@@ -676,8 +737,9 @@ class Mamba2Block(nn.Module):
         )
         conv_state = None if state is None else state[0]
         ssm_state = None if state is None else state[1]
-        x_c, new_conv = _causal_conv(x_inner, self.conv_weight, self.conv_bias, conv_state, self.d_conv)
-        x_c = F.silu(x_c)
+        bias = None if rotary else self.conv_bias
+        x_c, new_conv = _causal_conv(x_inner, self.conv_weight, bias, conv_state, self.d_conv)
+        x_c = F.silu(x_c.float() + self.conv_bias).to(x_c.dtype) if rotary else F.silu(x_c)
         batch, length, _ = x_c.shape
         x_h = x_c.view(batch, length, self.nheads, self.headdim)
         # VIESI 0.3.7 convolves x only, not B/C. Upstream split-conv-scan
@@ -690,7 +752,13 @@ class Mamba2Block(nn.Module):
                 x_h, _prepare_dt(dt.float(), self.dt_bias, True), _negative_A(self.A_log),
                 B, C, self.D.float(), ssm_state, z=z.reshape_as(x_h),
             )
-        if fused is not None:
+        if rotary:
+            from .spectral_ssm import complex_ssd
+
+            y, new_ssm = complex_ssd(x_h, dt, self.A_log, B, C, self.D, self.dt_bias,
+                                     self.complex_omega, ssm_state)
+            y = y.reshape(batch, length, self.d_inner) * F.silu(z)
+        elif fused is not None:
             y, new_ssm = fused
             y = y.reshape(batch, length, self.d_inner)
         else:
@@ -730,7 +798,7 @@ def _fit_headdim(d_inner: int, requested: int) -> int:
 def _pytorch_causal_conv(
     x: torch.Tensor,
     weight: torch.Tensor,
-    bias: torch.Tensor,
+    bias: Optional[torch.Tensor],
     state: Optional[torch.Tensor],
     width: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -755,7 +823,7 @@ def _pytorch_causal_conv(
 def _causal_conv(
     x: torch.Tensor,
     weight: torch.Tensor,
-    bias: torch.Tensor,
+    bias: Optional[torch.Tensor],
     state: Optional[torch.Tensor],
     width: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:

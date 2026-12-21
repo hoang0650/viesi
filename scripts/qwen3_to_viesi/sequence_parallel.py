@@ -152,6 +152,8 @@ def enable_sequence_parallel(core, group=None):
     size = dist.get_world_size(group)
     if size == 1:
         return core
+    if core.config.spectral_rope or core.config.complex_ssm:
+        raise ValueError("Ulysses bypasses the experimental spectral mixers")
     if core.config.use_mod or core.config.use_moe or core.config.use_recurrent_depth or core.config.use_bitlinear:
         raise ValueError("Ulysses requires the dense Qwen3 transplant configuration")
     parallel = _Ulysses(group, size, dist.get_rank(group))

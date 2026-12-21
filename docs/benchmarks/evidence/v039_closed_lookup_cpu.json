@@ -1,0 +1,980 @@
+{
+  "scope": "Synthetic closed-key API. None is an explicit rule-based rejection on a missing record.",
+  "scoring": "All generated values include EOS. Missing counts None or an exact abstention and EOS.",
+  "timing": "One warmup per mode then 96 prompts in batches of 12. Closed skips absent rows.",
+  "device": "cpu",
+  "torch": "2.15.0+cpu",
+  "threads": 1,
+  "precision": "float32",
+  "reader": {
+    "gain": 16.0,
+    "order": 2,
+    "window": 10,
+    "copy_gain": 12.0,
+    "latest": true
+  },
+  "rows": [
+    {
+      "seed": 73,
+      "train_tokens": 272640,
+      "loss": 2.1761,
+      "evaluations": [
+        {
+          "length": 64,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                11,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  29,
+                  29
+                ],
+                "3": [
+                  20,
+                  20
+                ],
+                "7": [
+                  35,
+                  35
+                ]
+              }
+            },
+            "prompts_per_second": 305.58611417270646,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  29,
+                  29
+                ],
+                "3": [
+                  20,
+                  20
+                ],
+                "7": [
+                  35,
+                  35
+                ]
+              }
+            },
+            "prompts_per_second": 370.46155649625655,
+            "returned_none": 12
+          }
+        },
+        {
+          "length": 512,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                0,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  24,
+                  24
+                ],
+                "3": [
+                  23,
+                  23
+                ],
+                "7": [
+                  37,
+                  37
+                ]
+              }
+            },
+            "prompts_per_second": 127.76450446695266,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  24,
+                  24
+                ],
+                "3": [
+                  23,
+                  23
+                ],
+                "7": [
+                  37,
+                  37
+                ]
+              }
+            },
+            "prompts_per_second": 143.39707980998455,
+            "returned_none": 12
+          }
+        },
+        {
+          "length": 4096,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                0,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  19,
+                  19
+                ],
+                "3": [
+                  31,
+                  31
+                ],
+                "7": [
+                  34,
+                  34
+                ]
+              }
+            },
+            "prompts_per_second": 15.27818957276379,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  19,
+                  19
+                ],
+                "3": [
+                  31,
+                  31
+                ],
+                "7": [
+                  34,
+                  34
+                ]
+              }
+            },
+            "prompts_per_second": 18.368757865537344,
+            "returned_none": 12
+          }
+        }
+      ],
+      "gguf": [
+        {
+          "format": "bf16",
+          "types": {
+            "BF16": 14,
+            "F32": 12
+          },
+          "file_bytes": 52704,
+          "evaluation": {
+            "length": 4096,
+            "raw": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  0,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 16.089444978828652,
+              "returned_none": 0
+            },
+            "closed": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  12,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 18.870361208174305,
+              "returned_none": 12
+            }
+          }
+        },
+        {
+          "format": "q8_0",
+          "types": {
+            "Q8_0": 12,
+            "F32": 12,
+            "BF16": 2
+          },
+          "file_bytes": 31552,
+          "evaluation": {
+            "length": 4096,
+            "raw": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  0,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 16.446809655569236,
+              "returned_none": 0
+            },
+            "closed": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  12,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 18.73314602268541,
+              "returned_none": 12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "train_tokens": 272640,
+      "loss": 2.21565,
+      "evaluations": [
+        {
+          "length": 64,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                11,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  29,
+                  29
+                ],
+                "3": [
+                  20,
+                  20
+                ],
+                "7": [
+                  35,
+                  35
+                ]
+              }
+            },
+            "prompts_per_second": 344.2332151305015,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  29,
+                  29
+                ],
+                "3": [
+                  20,
+                  20
+                ],
+                "7": [
+                  35,
+                  35
+                ]
+              }
+            },
+            "prompts_per_second": 336.71072899945005,
+            "returned_none": 12
+          }
+        },
+        {
+          "length": 512,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                0,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  24,
+                  24
+                ],
+                "3": [
+                  23,
+                  23
+                ],
+                "7": [
+                  37,
+                  37
+                ]
+              }
+            },
+            "prompts_per_second": 88.25954926859795,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  24,
+                  24
+                ],
+                "3": [
+                  23,
+                  23
+                ],
+                "7": [
+                  37,
+                  37
+                ]
+              }
+            },
+            "prompts_per_second": 114.35086705289201,
+            "returned_none": 12
+          }
+        },
+        {
+          "length": 4096,
+          "raw": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                0,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  19,
+                  19
+                ],
+                "3": [
+                  31,
+                  31
+                ],
+                "7": [
+                  34,
+                  34
+                ]
+              }
+            },
+            "prompts_per_second": 14.066237237117674,
+            "returned_none": 0
+          },
+          "closed": {
+            "scores": {
+              "niah": [
+                12,
+                12
+              ],
+              "mqar": [
+                48,
+                48
+              ],
+              "duplicate": [
+                12,
+                12
+              ],
+              "update": [
+                12,
+                12
+              ],
+              "missing": [
+                12,
+                12
+              ],
+              "false_abstain": [
+                0,
+                84
+              ],
+              "by_digits": {
+                "1": [
+                  19,
+                  19
+                ],
+                "3": [
+                  31,
+                  31
+                ],
+                "7": [
+                  34,
+                  34
+                ]
+              }
+            },
+            "prompts_per_second": 12.106366689064824,
+            "returned_none": 12
+          }
+        }
+      ],
+      "gguf": [
+        {
+          "format": "bf16",
+          "types": {
+            "BF16": 14,
+            "F32": 12
+          },
+          "file_bytes": 52704,
+          "evaluation": {
+            "length": 4096,
+            "raw": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  0,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 9.069678485194487,
+              "returned_none": 0
+            },
+            "closed": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  12,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 10.314953236359546,
+              "returned_none": 12
+            }
+          }
+        },
+        {
+          "format": "q8_0",
+          "types": {
+            "Q8_0": 12,
+            "F32": 12,
+            "BF16": 2
+          },
+          "file_bytes": 31552,
+          "evaluation": {
+            "length": 4096,
+            "raw": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  0,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 8.790840171632205,
+              "returned_none": 0
+            },
+            "closed": {
+              "scores": {
+                "niah": [
+                  12,
+                  12
+                ],
+                "mqar": [
+                  48,
+                  48
+                ],
+                "duplicate": [
+                  12,
+                  12
+                ],
+                "update": [
+                  12,
+                  12
+                ],
+                "missing": [
+                  12,
+                  12
+                ],
+                "false_abstain": [
+                  0,
+                  84
+                ],
+                "by_digits": {
+                  "1": [
+                    19,
+                    19
+                  ],
+                  "3": [
+                    31,
+                    31
+                  ],
+                  "7": [
+                    34,
+                    34
+                  ]
+                }
+              },
+              "prompts_per_second": 10.580659658498837,
+              "returned_none": 12
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

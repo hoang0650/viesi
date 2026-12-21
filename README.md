@@ -194,6 +194,8 @@ Sanity probes: **0 passed, 6 failed, 4 manual review, 0 execution errors**; stri
 
 This unquantized BF16 artifact strictly converted 431 tensors (15.83 GiB). The combined cold-reload and generation time is not decode throughput. Q4_K_M, Q8_0, sustained throughput, and llama.cpp/Ollama compatibility were not established.
 
+For **new exports**, the [native VIESI builder](docs/V039_SPECTRAL.md#native-gguf) streams committed DCP or local inference checkpoints to F32, mixed BF16 or mixed Q8_0 GGUF. Its schema is specific to this checkout. The [CPU conversion comparison](docs/benchmarks/evidence/v039_native_gguf_cpu.json) measures a small, randomly initialized model. The 8B entries are tensor-size estimates only. The Hub artifact and its original runtime are separate.
+
 ![Measured dashboard with unmeasured RH panels](docs/benchmarks/v040-measured/viesi_8b_dashboard.png)
 
 ### Study 5 · Historical v0.3.6 RTX 4090 results
@@ -299,6 +301,8 @@ The [H100 evidence summary](docs/benchmarks/evidence/v039_h100_pilots.json) reco
 | Step 100 passkey retrieval | 0/12 exact on the deterministic 4K inline probe across 10%, 50%, and 90% depths. The 10/12 gate was not met; longer contexts and maximum executable context were not measured for step 100. |
 
 All 12 step-100 outputs had seven digits. Only five strings appeared, and eight responses were `7999444`. Six answers started with the correct digit. The repeated output across different keys warrants testing whether the answer depends on the planted value. The inline diagnostic and step-10 holdout use different prompts. No improvement in exact recall has been measured.
+
+The [opt-in CPU experiments](docs/V039_SPECTRAL.md) compare separate positional scores, latent regularization, rotary SSM state, variable depth and conditional memory. The [matched trials](docs/benchmarks/v039_spectral_cpu.md) include repeated keys, changed values, missing answers and variable-length values on a symbolic vocabulary. They cannot open the 8B retrieval gate.
 
 ## 5. Limitations and threats to validity
 

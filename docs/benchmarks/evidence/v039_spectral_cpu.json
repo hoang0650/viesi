@@ -1,0 +1,5411 @@
+{
+  "device": "cpu",
+  "precision": "float32",
+  "torch": "2.15.0+cpu",
+  "threads": 1,
+  "seeds": [
+    73,
+    101
+  ],
+  "prompt_length": 64,
+  "batch": 15,
+  "steps": 256,
+  "interval": 32,
+  "warmup": 4,
+  "rows": [
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24692,
+      "loss": 2.1761,
+      "effective_rank": 13.9385,
+      "regularized_steps": 0,
+      "variant": "real",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              58,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 29435,
+          "decode_tok_s": 597,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              10,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 53159,
+          "decode_tok_s": 547,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                4,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 55188,
+          "decode_tok_s": 477,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                26
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 64.344,
+          "prefill_tok_s": 37116,
+          "decode_tok_s": 246,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24692,
+      "loss": 2.1761,
+      "effective_rank": 13.9385,
+      "regularized_steps": 0,
+      "variant": "unique",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              8,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              15,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              4,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 95.125,
+          "prefill_tok_s": 20372,
+          "decode_tok_s": 402,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              4,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 77.781,
+          "prefill_tok_s": 48990,
+          "decode_tok_s": 381,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              3,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                4,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              4,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 74.891,
+          "prefill_tok_s": 61938,
+          "decode_tok_s": 344,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                26
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 72.361,
+          "prefill_tok_s": 84529,
+          "decode_tok_s": 188,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24692,
+      "loss": 2.1761,
+      "effective_rank": 13.9385,
+      "regularized_steps": 0,
+      "variant": "latest",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                25,
+                25
+              ],
+              "3": [
+                24,
+                24
+              ],
+              "7": [
+                35,
+                35
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 95.125,
+          "prefill_tok_s": 12466,
+          "decode_tok_s": 304,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                18,
+                18
+              ],
+              "3": [
+                28,
+                28
+              ],
+              "7": [
+                38,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 77.781,
+          "prefill_tok_s": 32180,
+          "decode_tok_s": 349,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                22,
+                22
+              ],
+              "3": [
+                29,
+                29
+              ],
+              "7": [
+                33,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 74.891,
+          "prefill_tok_s": 53374,
+          "decode_tok_s": 330,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                26,
+                26
+              ],
+              "3": [
+                24,
+                24
+              ],
+              "7": [
+                34,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 72.361,
+          "prefill_tok_s": 73079,
+          "decode_tok_s": 202,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 24246,
+      "loss": 2.04124,
+      "effective_rank": 13.1072,
+      "regularized_steps": 0,
+      "variant": "rope_standard",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              72,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              4,
+              12
+            ],
+            "seven_digits": [
+              6,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 22866,
+          "decode_tok_s": 439,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 34613,
+          "decode_tok_s": 409,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 33308,
+          "decode_tok_s": 360,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 22183,
+      "loss": 2.00793,
+      "effective_rank": 13.1502,
+      "regularized_steps": 0,
+      "variant": "rope_random",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              68,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              8,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 21374,
+          "decode_tok_s": 415,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 34552,
+          "decode_tok_s": 401,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 20573,
+          "decode_tok_s": 233,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 21769,
+      "loss": 2.04245,
+      "effective_rank": 13.0553,
+      "regularized_steps": 0,
+      "variant": "rope_zeta",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              72,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              2,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 20146,
+          "decode_tok_s": 390,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              6,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 29856,
+          "decode_tok_s": 366,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              11,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 31181,
+          "decode_tok_s": 337,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 25325,
+      "loss": 2.17947,
+      "effective_rank": 14.9357,
+      "regularized_steps": 8,
+      "variant": "orthogonal",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              58,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 26044,
+          "decode_tok_s": 543,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 52379,
+          "decode_tok_s": 521,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                4,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              10,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 57724,
+          "decode_tok_s": 493,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24959,
+      "loss": 2.17994,
+      "effective_rank": 13.6997,
+      "regularized_steps": 8,
+      "variant": "gue",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              58,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 28183,
+          "decode_tok_s": 544,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 52639,
+          "decode_tok_s": 547,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                4,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              10,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 54848,
+          "decode_tok_s": 488,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 22572,
+      "loss": 2.16632,
+      "effective_rank": 13.9674,
+      "regularized_steps": 0,
+      "variant": "complex_standard",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              8,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              58,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 25698,
+          "decode_tok_s": 553,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49284
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 44488,
+          "decode_tok_s": 504,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61572
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 46333,
+          "decode_tok_s": 452,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77956
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 23039,
+      "loss": 2.16903,
+      "effective_rank": 13.9661,
+      "regularized_steps": 0,
+      "variant": "complex_zeta",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              9,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              57,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 25238,
+          "decode_tok_s": 529,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49284
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 44594,
+          "decode_tok_s": 502,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61572
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 46962,
+          "decode_tok_s": 466,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77956
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 31388,
+      "train_tokens": 272640,
+      "train_tok_s": 20673,
+      "loss": 2.09895,
+      "effective_rank": 13.9487,
+      "regularized_steps": 0,
+      "variant": "fixed",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              8,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              52,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              2,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 17874,
+          "decode_tok_s": 375,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 106404
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              2,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 42094,
+          "decode_tok_s": 379,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 118692
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                4,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 47783,
+          "decode_tok_s": 360,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 135076
+        }
+      ]
+    },
+    {
+      "seed": 73,
+      "active_params": 31388,
+      "train_tokens": 272640,
+      "train_tok_s": 21460,
+      "loss": 2.0534,
+      "effective_rank": 14.0115,
+      "regularized_steps": 0,
+      "variant": "contraction",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              11,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              65,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              3,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 19859,
+          "decode_tok_s": 441,
+          "depth": 2.0833,
+          "refinement_saved": 0.4792,
+          "flops_per_token": 78927
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              1,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              6,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              4,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 41705,
+          "decode_tok_s": 384,
+          "depth": 2.0165,
+          "refinement_saved": 0.4959,
+          "flops_per_token": 90257
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 47150,
+          "decode_tok_s": 382,
+          "depth": 2.0075,
+          "refinement_saved": 0.4981,
+          "flops_per_token": 106512
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24978,
+      "loss": 2.21565,
+      "effective_rank": 14.0262,
+      "regularized_steps": 0,
+      "variant": "real",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              66,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 28390,
+          "decode_tok_s": 582,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              2,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              10,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 53358,
+          "decode_tok_s": 548,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              3,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 56748,
+          "decode_tok_s": 489,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                26
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 64.344,
+          "prefill_tok_s": 37382,
+          "decode_tok_s": 239,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24978,
+      "loss": 2.21565,
+      "effective_rank": 14.0262,
+      "regularized_steps": 0,
+      "variant": "unique",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              5,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                6,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              22,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 95.125,
+          "prefill_tok_s": 15877,
+          "decode_tok_s": 320,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              5,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                6,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 77.781,
+          "prefill_tok_s": 47417,
+          "decode_tok_s": 369,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              10,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                10,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              2,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 74.891,
+          "prefill_tok_s": 61564,
+          "decode_tok_s": 335,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              10,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                11,
+                26
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 72.361,
+          "prefill_tok_s": 79923,
+          "decode_tok_s": 188,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 24978,
+      "loss": 2.21565,
+      "effective_rank": 14.0262,
+      "regularized_steps": 0,
+      "variant": "latest",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                25,
+                25
+              ],
+              "3": [
+                24,
+                24
+              ],
+              "7": [
+                35,
+                35
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 95.125,
+          "prefill_tok_s": 19684,
+          "decode_tok_s": 387,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                18,
+                18
+              ],
+              "3": [
+                28,
+                28
+              ],
+              "7": [
+                38,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 77.781,
+          "prefill_tok_s": 44140,
+          "decode_tok_s": 359,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                22,
+                22
+              ],
+              "3": [
+                29,
+                29
+              ],
+              "7": [
+                33,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 74.891,
+          "prefill_tok_s": 51134,
+          "decode_tok_s": 301,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        },
+        {
+          "length": 4096,
+          "scores": {
+            "niah": [
+              12,
+              12
+            ],
+            "mqar": [
+              48,
+              48
+            ],
+            "duplicate": [
+              12,
+              12
+            ],
+            "update": [
+              12,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              12,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                26,
+                26
+              ],
+              "3": [
+                24,
+                24
+              ],
+              "7": [
+                34,
+                34
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              1,
+              12
+            ],
+            "seven_digits": [
+              12,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 72.361,
+          "prefill_tok_s": 50346,
+          "decode_tok_s": 118,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 307108
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 18843,
+      "loss": 2.19608,
+      "effective_rank": 13.9723,
+      "regularized_steps": 0,
+      "variant": "rope_standard",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              61,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 21969,
+          "decode_tok_s": 434,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              2,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 32462,
+          "decode_tok_s": 398,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 33453,
+          "decode_tok_s": 358,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 21302,
+      "loss": 2.19726,
+      "effective_rank": 13.9455,
+      "regularized_steps": 0,
+      "variant": "rope_random",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              11,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              63,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              11,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 22396,
+          "decode_tok_s": 431,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              1,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 29758,
+          "decode_tok_s": 324,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 33177,
+          "decode_tok_s": 360,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 25184,
+      "train_tokens": 272640,
+      "train_tok_s": 21909,
+      "loss": 2.19622,
+      "effective_rank": 13.9671,
+      "regularized_steps": 0,
+      "variant": "rope_zeta",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              10,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              60,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 21198,
+          "decode_tok_s": 407,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 53596
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 29478,
+          "decode_tok_s": 383,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 72028
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              12,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 24486,
+          "decode_tok_s": 299,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 96604
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 22980,
+      "loss": 2.21674,
+      "effective_rank": 14.9847,
+      "regularized_steps": 8,
+      "variant": "orthogonal",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              69,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 28004,
+          "decode_tok_s": 570,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 49922,
+          "decode_tok_s": 489,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              3,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 52571,
+          "decode_tok_s": 429,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 21122,
+      "loss": 2.21079,
+      "effective_rank": 13.8759,
+      "regularized_steps": 8,
+      "variant": "gue",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              11,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              58,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 27424,
+          "decode_tok_s": 557,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49060
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              1,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 43678,
+          "decode_tok_s": 418,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61348
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              4,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                5,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 52848,
+          "decode_tok_s": 451,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77732
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 19636,
+      "loss": 2.17105,
+      "effective_rank": 14.0671,
+      "regularized_steps": 0,
+      "variant": "complex_standard",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              11,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              61,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              1,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 22679,
+          "decode_tok_s": 501,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49284
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              1,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              2,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 41777,
+          "decode_tok_s": 493,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61572
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              10,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 24678,
+          "decode_tok_s": 266,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77956
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 24028,
+      "train_tokens": 272640,
+      "train_tok_s": 22011,
+      "loss": 2.17224,
+      "effective_rank": 14.0555,
+      "regularized_steps": 0,
+      "variant": "complex_zeta",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              11,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              65,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              8,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 25242,
+          "decode_tok_s": 537,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 49284
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              2,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              1,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                3,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              3,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              9,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 43468,
+          "decode_tok_s": 496,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 61572
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              2,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                2,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 47967,
+          "decode_tok_s": 477,
+          "depth": 0.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 77956
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 31388,
+      "train_tokens": 272640,
+      "train_tok_s": 20273,
+      "loss": 2.18159,
+      "effective_rank": 14.1,
+      "regularized_steps": 0,
+      "variant": "fixed",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              72,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              2,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 18831,
+          "decode_tok_s": 391,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 106404
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 41376,
+          "decode_tok_s": 381,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 118692
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 47479,
+          "decode_tok_s": 358,
+          "depth": 4.0,
+          "refinement_saved": 0.0,
+          "flops_per_token": 135076
+        }
+      ]
+    },
+    {
+      "seed": 101,
+      "active_params": 31388,
+      "train_tokens": 272640,
+      "train_tok_s": 21221,
+      "loss": 2.19436,
+      "effective_rank": 14.0516,
+      "regularized_steps": 0,
+      "variant": "contraction",
+      "evaluations": [
+        {
+          "length": 64,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              12,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                25
+              ],
+              "3": [
+                0,
+                24
+              ],
+              "7": [
+                0,
+                35
+              ]
+            },
+            "false_abstain": [
+              72,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              5,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 86.0,
+          "prefill_tok_s": 19934,
+          "decode_tok_s": 428,
+          "depth": 2.0174,
+          "refinement_saved": 0.4956,
+          "flops_per_token": 77982
+        },
+        {
+          "length": 256,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              0,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                0,
+                18
+              ],
+              "3": [
+                0,
+                28
+              ],
+              "7": [
+                0,
+                38
+              ]
+            },
+            "false_abstain": [
+              1,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              6,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 69.5,
+          "prefill_tok_s": 39148,
+          "decode_tok_s": 398,
+          "depth": 2.0091,
+          "refinement_saved": 0.4977,
+          "flops_per_token": 90150
+        },
+        {
+          "length": 512,
+          "scores": {
+            "niah": [
+              0,
+              12
+            ],
+            "mqar": [
+              1,
+              48
+            ],
+            "duplicate": [
+              0,
+              12
+            ],
+            "update": [
+              0,
+              12
+            ],
+            "missing": [
+              0,
+              12
+            ],
+            "mqar_all_four": [
+              0,
+              12
+            ],
+            "by_digits": {
+              "1": [
+                1,
+                22
+              ],
+              "3": [
+                0,
+                29
+              ],
+              "7": [
+                0,
+                33
+              ]
+            },
+            "false_abstain": [
+              0,
+              84
+            ],
+            "7999444": [
+              0,
+              12
+            ],
+            "mode": [
+              7,
+              12
+            ],
+            "seven_digits": [
+              0,
+              12
+            ]
+          },
+          "cache_bytes_per_token": 66.75,
+          "prefill_tok_s": 48567,
+          "decode_tok_s": 388,
+          "depth": 2.0141,
+          "refinement_saved": 0.4965,
+          "flops_per_token": 106606
+        }
+      ]
+    }
+  ],
+  "index": [
+    {
+      "variant": "composite",
+      "moduli": [
+        252,
+        256
+      ],
+      "slots": 508,
+      "cache_bytes": 8128,
+      "keys": 4096,
+      "stream_tokens": 8192,
+      "tokens_per_second": 717281.4750569555,
+      "collisions": 517,
+      "slot_collisions": 7684,
+      "recall_exact": 2942,
+      "recall_total": 4096,
+      "false_matches": 0
+    },
+    {
+      "variant": "prime",
+      "moduli": [
+        251,
+        257
+      ],
+      "slots": 508,
+      "cache_bytes": 8128,
+      "keys": 4096,
+      "stream_tokens": 8192,
+      "tokens_per_second": 721933.8519821101,
+      "collisions": 121,
+      "slot_collisions": 7684,
+      "recall_exact": 2923,
+      "recall_total": 4096,
+      "false_matches": 0
+    }
+  ]
+}

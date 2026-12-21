@@ -290,6 +290,11 @@ def step_lr(step, steps, warmup, lr):
 def shard_student(core, mesh, *, checkpoint_layers, mixed_precision=True, cpu_offload=False):
     from torch.distributed.fsdp import CPUOffloadPolicy, MixedPrecisionPolicy, fully_shard
 
+    if (core.config.spectral_loss or core.config.spectral_rope or core.config.complex_ssm
+            or getattr(core.config.recurrent_depth, "enable_contraction_exit", False)
+            or getattr(core.config.recurrent_depth, "enable_fixed_depth", False)):
+        raise ValueError("Spectral trials require the native unsharded training loop")
+
     opts = {"mesh": mesh, "reshard_after_forward": True}
     if mixed_precision:
         opts["mp_policy"] = MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)
